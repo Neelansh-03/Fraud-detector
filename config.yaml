@@ -1,0 +1,12 @@
+paths:
+  raw_csv: data/raw/paysim.csv
+  parquet: data/processed/paysim.parquet
+  sample: data/sample/paysim_sample.parquet
+
+parquet:
+  compression: zstd
+
+sample:
+  payee_fraction: 0.10
+
+seed: 42

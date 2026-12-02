@@ -1,0 +1,11 @@
+# Data and generated output
+data/
+artifacts/
+mlruns/
+logs/
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ipynb_checkpoints/

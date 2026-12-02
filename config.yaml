@@ -13,3 +13,19 @@ seed: 42
 
 eda:
   max_step: 336  # the notebook must not see later rows
+
+split:  # last step of each part; later rows are the live period (phase 7)
+  train_end: 336
+  val_end: 384
+  test_end: 408
+
+features:
+  set: honest  # or with_balance_errors, for the leakage comparison only
+  hours_per_day: 24
+  new_sender_window: 24  # steps
+  share_cap: 1.0  # null means no cap (comparison only)
+  zero_balance_share: 0.0  # share of balance sent when the old balance is 0
+
+leakage:  # analysis inside the training period only
+  fit_end: 264
+  tree_max_depths: [4, 8, 12]  # deeper than 4: the main signal is one exact value

@@ -67,3 +67,50 @@ future test period. No label statistics were computed.
 PLAN.md section 7 lists "sender emptied (`newbalanceOrig == 0`)", but that is the
 balance after the transaction. It conflicts with the rule that no feature uses
 information from after the transaction. Not used in phase 1; decide in phase 2.
+
+## Phase 2: split and features
+
+### Choices
+
+| Choice | Alternative | Why and evidence |
+|---|---|---|
+| Time split: train 1-336, validation 337-384, test 385-408, live 409-743 | Random split; longer test | Random would leak the future. Whole days keep hours comparable. Live is the low-volume tail (5.9% of rows). Weakness: test is one day |
+| Frauds per part are only estimated (about 540 validation, 270 test) | Count them | Counting test labels would touch the test set. Estimate is 3,767 training frauds over 336 steps |
+| scikit-learn 1.9.1 Pipeline | Own code | PLAN.md contract; the same fitted object serves training and serving |
+| Payee history stored at fit, strictly earlier steps | Same-step rows too | Order inside an hour is unknown; same-step rows could be later |
+| Sorted search for history counts | Loop over rows | Same results on random data (slow-loop test), much faster |
+| Dropped: sender transactions in same step, day | Keep both | Only 76 of 4,784,775 training-window rows repeat a sender in a step, and it counts later rows. Validation and test days never occur in training |
+| "Sender emptied" replaced by amount >= old balance | `newbalanceOrig == 0` | `newbalanceOrig` is known only after the transaction. PLAN.md section 7 still lists the old form |
+| Balance errors only in a comparison set, never saved as a model | Use them | They use balances after the transaction; PLAN.md asks for the comparison |
+| Key logic written by Claude | Written by Neel | Neel asked for it. Share-sent was explained back; the two payee functions were not, and the rule was waived by Neel. Revisit before interviews |
+
+### Leakage analysis (sample, inside training period; fit steps 1-264, check 265-336)
+- Check part: 85 frauds in 117,268 rows, base rate 0.0725%. Small, so scores are noisy.
+- PR-AUC of one feature alone: payee balance error 0.0955, all others 0.0065 or less.
+- Decision tree PR-AUC:
+
+| Feature list | depth 4 | depth 8 | depth 12 |
+|---|---|---|---|
+| honest (share capped at 1.0, the main set) | 0.0067 | 0.0249 | 0.0235 |
+| honest, share uncapped | 0.0067 | 0.0658 | 0.1020 |
+| honest without share sent and empties sender | 0.0067 | 0.0245 | 0.0234 |
+| honest + balance errors (share capped) | 0.0071 | 0.1093 | 0.1093 |
+
+- Balance errors did not score near-perfect here, unlike PLAN.md expected. Trees this
+  shallow cannot isolate one exact value, so the tree result is weak evidence.
+- Much stronger artefact in the honest set: `amount == oldbalanceOrg` holds for 383 of
+  387 frauds and 0 of 208,339 normal TRANSFER and CASH_OUT rows (sample, steps 1-336).
+  A legal feature (share sent) can therefore be near-perfect for the wrong reason.
+- Amounts of exactly 10,000,000: 262 rows, all TRANSFER or CASH_OUT (9 fraud). The
+  largest fraud is also 10,000,000. Looks like a simulator cap.
+- If the share were capped at 1.0, 383 frauds would sit with 88,298 normal rows.
+
+### Decision (Neel): main set caps share of balance sent at 1.0
+- Alternatives: leave the share out, or keep it uncapped.
+- Why: uncapped, share = 1.0 exactly marks the simulator's fraud. Capped, the main set
+  scores about the same as leaving the share out in the trees tried, which suggests the
+  giveaway is hidden (weak evidence; check again with stronger models in phase 3), while
+  the feature keeps its real meaning ("sent everything").
+- Phase 3 reports the uncapped set (`share_cap: null`) beside the main set, as the
+  artefact's effect. The main model uses the capped set.
+- Balance errors stay out of every saved model.

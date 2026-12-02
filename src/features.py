@@ -95,12 +95,14 @@ class FeatureBuilder(TransformerMixin, BaseEstimator):
         new_sender_window: int,
         zero_balance_share: float,
         share_cap: float | None,
+        use_hour: bool,
     ) -> None:
         self.feature_set = feature_set
         self.hours_per_day = hours_per_day
         self.new_sender_window = new_sender_window
         self.zero_balance_share = zero_balance_share
         self.share_cap = share_cap
+        self.use_hour = use_hour
 
     def fit(self, X: pd.DataFrame, y: object = None) -> "FeatureBuilder":
         if self.feature_set not in FEATURE_SETS:
@@ -114,7 +116,6 @@ class FeatureBuilder(TransformerMixin, BaseEstimator):
                 "type": X["type"],
                 "amount": X["amount"],
                 "log_amount": np.log1p(X["amount"]),
-                "hour": hour_of_day(X["step"], self.hours_per_day),
                 "share_of_balance_sent": share_of_balance_sent(
                     X["amount"], X["oldbalanceOrg"], self.zero_balance_share
                 ).clip(upper=self.share_cap),
@@ -123,6 +124,8 @@ class FeatureBuilder(TransformerMixin, BaseEstimator):
             },
             index=X.index,
         )
+        if self.use_hour:
+            features["hour"] = hour_of_day(X["step"], self.hours_per_day)
         features["payee_received_count"], features["payee_new_senders"] = self._payee_features(X)
         if self.feature_set == "with_balance_errors":
             features["sender_balance_error"] = X["oldbalanceOrg"] - X["amount"] - X["newbalanceOrig"]
@@ -170,6 +173,7 @@ def build_pipeline(cfg: dict[str, Any]) -> Pipeline:
                     settings["new_sender_window"],
                     settings["zero_balance_share"],
                     settings["share_cap"],
+                    settings["use_hour"],
                 ),
             ),
             ("encode_type", encode_type),

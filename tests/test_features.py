@@ -22,6 +22,7 @@ def feature_cfg() -> dict:
             "new_sender_window": WINDOW,
             "zero_balance_share": 0.0,
             "share_cap": 1.0,
+            "use_hour": False,
         }
     }
 
@@ -150,6 +151,15 @@ def test_balance_errors_only_in_the_comparison_set(busy: pd.DataFrame, feature_c
         "sender_balance_error",
         "payee_balance_error",
     }
+
+
+@pytest.mark.parametrize("use_hour", [False, True])
+def test_hour_is_only_used_when_asked_for(
+    busy: pd.DataFrame, feature_cfg: dict, use_hour: bool
+) -> None:
+    feature_cfg["features"]["use_hour"] = use_hour
+    out = build_pipeline(feature_cfg).fit_transform(busy)
+    assert ("hour" in out.columns) is use_hour
 
 
 def test_unknown_feature_set_raises(busy: pd.DataFrame, feature_cfg: dict) -> None:

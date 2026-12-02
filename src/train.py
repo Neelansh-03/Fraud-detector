@@ -1,5 +1,6 @@
 """Fit one experiment from config and log it to MLflow. Never touches the test set."""
 
+import argparse
 import copy
 import hashlib
 from functools import lru_cache
@@ -7,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import mlflow
+import numpy as np
 import pandas as pd
 from lightgbm import LGBMClassifier
 from sklearn.ensemble import RandomForestClassifier
@@ -14,7 +16,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from src import evaluate, imbalance
+from src import evaluate, explain, imbalance, registry, threshold
 from src.features import build_pipeline
 from src.load import load, read_config
 from src.split import time_split
@@ -37,21 +39,47 @@ def data_path(cfg: dict[str, Any]) -> str:
     return cfg["paths"][names[cfg["training"]["data"]]]
 
 
+def prepare(cfg: dict[str, Any], train: pd.DataFrame) -> tuple:
+    """Fit features and scaling on training rows; return them with the model inputs."""
+    features = build_pipeline(cfg)
+    scaler = StandardScaler().set_output(transform="pandas")
+    X = scaler.fit_transform(features.fit_transform(train))
+    X, y, weights = imbalance.apply(X, train["isFraud"], cfg["training"]["imbalance"], cfg)
+    return features, scaler, X, y, weights
+
+
 def fit_model(cfg: dict[str, Any], train: pd.DataFrame) -> Any:
     """Fit features, scaling and model on training rows; return one model for raw rows."""
     name = cfg["training"]["model"]
     if name == RULE:
         return evaluate.RuleBaseline()
-    features = build_pipeline(cfg)
-    scaler = StandardScaler().set_output(transform="pandas")
-    X = scaler.fit_transform(features.fit_transform(train))
-    X, y, weights = imbalance.apply(X, train["isFraud"], cfg["training"]["imbalance"], cfg)
+    features, scaler, X, y, weights = prepare(cfg, train)
     model = MODELS[name](**cfg["models"][name], random_state=cfg["seed"])
     model.fit(X, y, sample_weight=weights)
     return Pipeline([("features", features), ("scale", scaler), ("model", model)])
 
 
-def _start_mlflow(cfg: dict[str, Any]) -> None:
+class PlattCalibrated:
+    """Turn a model's scores into probabilities with a logistic curve."""
+
+    def __init__(self, base: Any) -> None:
+        self.base = base
+
+    @staticmethod
+    def _log_odds(scores: np.ndarray) -> np.ndarray:
+        clipped = np.clip(scores, 1e-9, 1 - 1e-9)
+        return np.log(clipped / (1 - clipped)).reshape(-1, 1)
+
+    def fit(self, X: pd.DataFrame, y: pd.Series) -> "PlattCalibrated":
+        scores = evaluate.fraud_scores(self.base, X)
+        self.curve_ = LogisticRegression(C=np.inf, max_iter=1000).fit(self._log_odds(scores), y)
+        return self
+
+    def predict_proba(self, X: pd.DataFrame) -> np.ndarray:
+        return self.curve_.predict_proba(self._log_odds(evaluate.fraud_scores(self.base, X)))
+
+
+def start_mlflow(cfg: dict[str, Any]) -> None:
     settings = cfg["mlflow"]
     Path(settings["artifact_dir"]).mkdir(parents=True, exist_ok=True)
     mlflow.set_tracking_uri(settings["tracking_uri"])
@@ -73,13 +101,14 @@ def run(cfg: dict[str, Any]) -> str:
     )
 
     training, features = cfg["training"], cfg["features"]
-    _start_mlflow(cfg)
+    start_mlflow(cfg)
     with mlflow.start_run(run_name=f"{training['model']}-{training['imbalance']}") as active:
         mlflow.log_params(
             {
                 **training,
                 "feature_set": features["set"],
                 "share_cap": features["share_cap"],
+                "use_hour": features["use_hour"],
                 "seed": cfg["seed"],
                 "train_rows": len(train),
                 "val_rows": len(val),
@@ -136,8 +165,88 @@ def compare(cfg: dict[str, Any]) -> pd.DataFrame:
     best_cfg = _variant(cfg, "training", model=best, imbalance="class_weight")
     record(_variant(best_cfg, "features", share_cap=None), "report only: share uncapped")
     record(_variant(best_cfg, "features", set="with_balance_errors"), "report only: balance errors")
+    record(_variant(best_cfg, "features", use_hour=True), "report only: with hour")
     return evaluate.comparison_table(rows)
 
 
+def final(cfg: dict[str, Any]) -> str:
+    """Fit, calibrate, choose thresholds, save and set the current run. Test rows stay unused."""
+    train, val, _ = time_split(_load_once(data_path(cfg)), cfg)
+    base = fit_model(cfg, train)
+    late = (val["step"] > cfg["calibration"]["end"]).to_numpy()
+    model = base
+    if cfg["calibration"]["method"] == "platt":
+        model = PlattCalibrated(base).fit(val[~late], val.loc[~late, "isFraud"])
+
+    # Score the whole validation period, so payee history has no gap, then keep the late part.
+    raw, scores = evaluate.fraud_scores(base, val)[late], evaluate.fraud_scores(model, val)[late]
+    chosen = val[late]
+    y, amounts, types = chosen["isFraud"], chosen["amount"], chosen["type"]
+    thresholds = threshold.pick(y.to_numpy(), scores, amounts.to_numpy(), cfg["costs"])
+    unlimited_costs = {**cfg["costs"], "max_block_share": 1.0, "max_review_share": 1.0}
+    unlimited = threshold.pick(y.to_numpy(), scores, amounts.to_numpy(), unlimited_costs)
+
+    def decisions(picked: dict[str, float], prefix: str) -> dict[str, float]:
+        found = evaluate.decision_metrics(y, scores, amounts, types, picked, cfg["costs"])
+        return {prefix + name: value for name, value in found.items()}
+
+    rule = evaluate.fraud_scores(evaluate.RuleBaseline(), chosen)
+    rule_found = evaluate.decision_metrics(
+        y, rule, amounts, types, {"block": 0.5, "review": 0.5}, cfg["costs"]
+    )
+    metrics = {
+        **evaluate.metrics(y, scores, types),
+        **decisions(thresholds, ""),
+        **decisions(unlimited, "unlimited_"),
+        **{f"rule_{name}": value for name, value in rule_found.items()},
+        **{f"raw_{name}": v for name, v in evaluate.calibration_metrics(y, raw).items()},
+        **evaluate.calibration_metrics(y, scores),
+    }
+    importance = explain.global_importance(
+        base, val, cfg["explain"]["merge"], cfg["explain"]["global_rows"], cfg["seed"]
+    )
+
+    start_mlflow(cfg)
+    with mlflow.start_run(run_name="final") as active:
+        run_id = active.info.run_id
+        mlflow.log_params({**cfg["training"], **cfg["models"]["lightgbm"], "stage": "final"})
+        mlflow.log_metrics(metrics)
+        mlflow.log_dict(cfg, "config.yaml")
+        mlflow.log_dict(importance.to_dict(), "shap_importance.json")
+        mlflow.log_figure(
+            evaluate.calibration_figure(y, {"raw": raw, "calibrated": scores}, 10), "calibration.png"
+        )
+        mlflow.log_figure(
+            evaluate.pr_figure(y, scores, "Precision-recall, threshold part"), "pr.png"
+        )
+        saved = {
+            **thresholds,
+            "unlimited_block": unlimited["block"],
+            "unlimited_review": unlimited["review"],
+        }
+        registry.save(run_id, model, cfg, metrics, saved, cfg["paths"]["artifacts"])
+        registry.set_current(run_id, cfg["paths"]["artifacts"])
+    print("Global importance (mean absolute SHAP):")
+    print(importance.round(4).to_string())
+    return run_id
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--final", action="store_true", help="fit and save the final model")
+    parser.add_argument("--data", choices=["sample", "full"], help="override training.data")
+    options = parser.parse_args()
+    settings = read_config()
+    if options.data:
+        settings["training"]["data"] = options.data
+    if options.final:
+        print("run_id", final(settings))
+    else:
+        print(compare(settings).to_string())
+
+
 if __name__ == "__main__":
-    print(compare(read_config()).to_string())
+    # Import by name, so saved classes belong to src.train and load anywhere.
+    from src import train as module
+
+    module.main()

@@ -1,51 +1,17 @@
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import mlflow
 import numpy as np
 import pandas as pd
 import pytest
+import yaml
 
-from src import evaluate, train
-from src.load import read_config
-
-
-@pytest.fixture
-def train_cfg(tmp_path: Path) -> dict:
-    rng = np.random.default_rng(0)
-    n = 600
-    amount = rng.uniform(10, 1000, n)
-    data = pd.DataFrame(
-        {
-            "step": np.sort(rng.integers(1, 101, n)),
-            "type": rng.choice(["TRANSFER", "CASH_OUT"], n),
-            "amount": amount,
-            "nameOrig": [f"C{i}" for i in range(n)],
-            "oldbalanceOrg": rng.uniform(0, 2000, n),
-            "newbalanceOrig": 0.0,
-            "nameDest": [f"C9{i}" for i in rng.integers(0, 30, n)],
-            "oldbalanceDest": 0.0,
-            "newbalanceDest": 0.0,
-            "isFraud": (amount > 900).astype("int64"),
-            "isFlaggedFraud": 0,
-        }
-    ).astype({"type": "str", "isFlaggedFraud": "int64", "step": "int64"})
-    path = tmp_path / "data.parquet"
-    data.to_parquet(path, index=False)
-
-    cfg = read_config()
-    cfg["paths"]["sample"] = str(path)
-    cfg["split"] = {"train_end": 60, "val_end": 80, "test_end": 90}
-    cfg["training"] = {"data": "sample", "model": "lightgbm", "imbalance": "class_weight"}
-    cfg["models"]["lightgbm"].update(n_estimators=20, min_child_samples=5, n_jobs=1)
-    cfg["models"]["random_forest"].update(n_estimators=10, n_jobs=1)
-    cfg["imbalance"] = {"undersample_ratio": 0.5, "smote_ratio": 0.5, "smote_neighbors": 3}
-    cfg["evaluation"]["bootstrap_rounds"] = 10
-    cfg["mlflow"] = {
-        "tracking_uri": f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}",
-        "artifact_dir": str(tmp_path / "artifacts"),
-        "experiment": "test",
-    }
-    return cfg
+from src import evaluate, registry, train
+from src.load import load
+from src.split import time_split
 
 
 def test_run_logs_metrics_params_and_files(train_cfg: dict) -> None:
@@ -98,5 +64,44 @@ def test_only_training_is_fitted_and_only_validation_is_scored(
 
 def test_compare_runs_every_experiment(train_cfg: dict) -> None:
     table = train.compare(train_cfg)
-    assert len(table) == 4 + 3 + 2
+    assert len(table) == 4 + 3 + 3
     assert table["pr_auc"].is_monotonic_decreasing
+
+
+def test_platt_keeps_the_ranking_and_fixes_inflated_scores(train_cfg: dict) -> None:
+    rows, val, _ = time_split(load(train.data_path(train_cfg)), train_cfg)
+    base = train.fit_model(train_cfg, rows)
+    before = evaluate.fraud_scores(base, val)
+    after = evaluate.fraud_scores(train.PlattCalibrated(base).fit(val, val["isFraud"]), val)
+    assert (np.diff(after[np.argsort(before, kind="stable")]) >= 0).all()
+    assert after.mean() == pytest.approx(val["isFraud"].mean(), abs=0.05)
+
+
+def test_final_saves_a_current_model_with_thresholds(train_cfg: dict, tmp_path: Path) -> None:
+    train_cfg["paths"]["artifacts"] = str(tmp_path / "models")
+    train_cfg["calibration"] = {"method": "platt", "end": 70}
+    run_id = train.final(train_cfg)
+    root = train_cfg["paths"]["artifacts"]
+    assert registry.current(root) == run_id
+    saved = registry.load(run_id, root)
+    assert saved.thresholds["block"] >= saved.thresholds["review"]
+    assert saved.metrics["cost"] <= saved.metrics["cost_allow_all"]
+    assert isinstance(saved.model, train.PlattCalibrated)
+
+
+def test_model_saved_by_the_command_line_loads_here(train_cfg: dict, tmp_path: Path) -> None:
+    train_cfg["paths"]["artifacts"] = str(tmp_path / "models")
+    train_cfg["calibration"] = {"method": "platt", "end": 70}
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(train_cfg), encoding="utf-8")
+    project = Path(__file__).resolve().parents[1]
+    done = subprocess.run(
+        [sys.executable, "-m", "src.train", "--final"],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(project)},
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    root = train_cfg["paths"]["artifacts"]
+    saved = registry.load(registry.current(root), root)
+    assert type(saved.model).__module__ == "src.train"

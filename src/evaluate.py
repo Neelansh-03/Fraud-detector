@@ -5,7 +5,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from matplotlib.figure import Figure
-from sklearn.metrics import average_precision_score, precision_recall_curve
+from sklearn.metrics import average_precision_score, brier_score_loss, precision_recall_curve
+
+from src.threshold import total_cost
 
 MIN_PRECISION = 0.90
 
@@ -55,6 +57,70 @@ def bootstrap_range(
             values.append(average_precision_score(labels[rows], scores[rows]))
     low, high = np.percentile(values, [2.5, 97.5])
     return float(low), float(high)
+
+
+def decision_metrics(
+    y: pd.Series,
+    scores: np.ndarray,
+    amounts: pd.Series,
+    types: pd.Series,
+    thresholds: dict[str, float],
+    costs: dict[str, Any],
+) -> dict[str, float]:
+    """What the block and review cut-offs do: counts, precision, recall, cost, recall by type."""
+    fraud, amount = y.to_numpy() == 1, amounts.to_numpy()
+    blocked = scores >= thresholds["block"]
+    reviewed = (scores >= thresholds["review"]) & ~blocked
+    flagged = blocked | reviewed
+    result = {
+        "block_frauds": int((blocked & fraud).sum()),
+        "block_normal": int((blocked & ~fraud).sum()),
+        "review_frauds": int((reviewed & fraud).sum()),
+        "review_normal": int((reviewed & ~fraud).sum()),
+        "missed_frauds": int((~flagged & fraud).sum()),
+        "allowed_normal": int((~flagged & ~fraud).sum()),
+        "cost": total_cost(
+            fraud.astype(int), scores, amount, thresholds["block"], thresholds["review"], costs
+        ),
+        "cost_allow_all": float(amount[fraud].sum()),
+    }
+    if blocked.any():
+        result["block_precision"] = float(fraud[blocked].mean())
+    if flagged.any():
+        result["flag_precision"] = float(fraud[flagged].mean())
+    if fraud.any():
+        result["block_recall"] = float(blocked[fraud].mean())
+        result["flag_recall"] = float(flagged[fraud].mean())
+    for kind in sorted(types.unique()):
+        inside = (types == kind).to_numpy() & fraud
+        if inside.any():
+            result[f"flag_recall_{kind}"] = float(flagged[inside].mean())
+    return result
+
+
+def calibration_metrics(y: pd.Series, scores: np.ndarray) -> dict[str, float]:
+    """Predicted against real frauds; a calibrated model predicts about the real count."""
+    return {
+        "expected_frauds": float(scores.sum()),
+        "real_frauds": int(y.sum()),
+        "brier": float(brier_score_loss(y, scores)),
+    }
+
+
+def calibration_figure(y: pd.Series, named_scores: dict[str, np.ndarray], bins: int) -> Figure:
+    """Predicted probability against the real fraud rate, in bins of the highest-scored 1%."""
+    figure = Figure(figsize=(6, 4))
+    axis = figure.subplots()
+    for (name, scores), colour in zip(named_scores.items(), ["#2a78d6", "#eb6834"]):
+        top = np.argsort(-scores)[: max(len(scores) // 100, bins)]
+        groups = np.array_split(top, bins)
+        predicted = [scores[g].mean() for g in groups]
+        real = [y.to_numpy()[g].mean() for g in groups]
+        axis.plot(predicted, real, "o-", color=colour, linewidth=2, label=name)
+    axis.plot([0, 1], [0, 1], color="#999999", linewidth=1, label="perfect")
+    axis.set(title="Calibration, top 1% of scores", xlabel="predicted", ylabel="real fraud rate")
+    axis.legend(frameon=False)
+    return figure
 
 
 def pr_figure(y: pd.Series, scores: np.ndarray, title: str) -> Figure:

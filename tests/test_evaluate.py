@@ -57,3 +57,30 @@ def test_comparison_table_is_best_first() -> None:
 def test_pr_figure_has_one_line() -> None:
     figure = evaluate.pr_figure(Y, np.array([0.9, 0.1, 0.8, 0.2]), "t")
     assert len(figure.axes[0].lines) == 1
+
+
+def test_decision_metrics_match_a_hand_count() -> None:
+    y, scores = pd.Series([0, 1, 0, 1, 0]), np.array([0.9, 0.6, 0.5, 0.2, 0.1])
+    amounts = pd.Series([10.0, 20.0, 30.0, 900.0, 40.0])
+    costs = {"false_block": 500, "review": 50}
+    found = evaluate.decision_metrics(
+        y, scores, amounts, pd.Series(["TRANSFER"] * 5), {"block": 0.8, "review": 0.5}, costs
+    )
+    assert (found["block_normal"], found["review_frauds"], found["missed_frauds"]) == (1, 1, 1)
+    assert found["cost"] == 500 + 100 + 900
+    assert found["cost_allow_all"] == 920
+    assert found["flag_recall"] == 0.5
+
+
+def test_calibration_metrics() -> None:
+    found = evaluate.calibration_metrics(pd.Series([1, 0, 0, 0]), np.array([0.5, 0.2, 0.1, 0.2]))
+    assert found["expected_frauds"] == pytest.approx(1.0)
+    assert found["real_frauds"] == 1
+
+
+def test_calibration_figure_has_one_line_per_model_and_a_reference() -> None:
+    rng = np.random.default_rng(0)
+    figure = evaluate.calibration_figure(
+        pd.Series(rng.integers(0, 2, 500)), {"raw": rng.random(500), "calibrated": rng.random(500)}, 5
+    )
+    assert len(figure.axes[0].lines) == 3

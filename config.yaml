@@ -2,6 +2,7 @@ paths:
   raw_csv: data/raw/paysim.csv
   parquet: data/processed/paysim.parquet
   sample: data/sample/paysim_sample.parquet
+  artifacts: artifacts
 
 parquet:
   compression: zstd
@@ -24,6 +25,7 @@ features:
   hours_per_day: 24
   new_sender_window: 24  # steps
   share_cap: 1.0  # null means no cap (comparison only)
+  use_hour: false  # true is for comparison only
   zero_balance_share: 0.0  # share of balance sent when the old balance is 0
 
 leakage:  # analysis inside the training period only
@@ -38,7 +40,9 @@ training:
 models:
   logistic_regression: {C: 1.0, max_iter: 1000}
   random_forest: {n_estimators: 200, max_depth: 12, min_samples_leaf: 5, max_samples: 0.3, n_jobs: -1}
-  lightgbm: {n_estimators: 300, learning_rate: 0.05, num_leaves: 31, min_child_samples: 50, n_jobs: -1, verbose: -1}
+  lightgbm:  # trial 5 of the second random search (without hour), phase 4
+    {n_estimators: 300, learning_rate: 0.02, num_leaves: 127, min_child_samples: 200, subsample: 0.85,
+     subsample_freq: 1, colsample_bytree: 0.8, reg_lambda: 10.0, n_jobs: -1, verbose: -1}
 
 imbalance:
   undersample_ratio: 0.05  # frauds per normal row after undersampling
@@ -56,3 +60,42 @@ mlflow:
   tracking_uri: sqlite:///mlruns/mlflow.db
   artifact_dir: mlruns/artifacts
   experiment: upi-fraud
+
+tuning:  # time folds inside the training period
+  trials: 20  # the first trial is the settings in models.lightgbm
+  fold_ends: [192, 240, 288]  # each fold fits up to here and checks the next fold_length steps
+  fold_length: 48
+  space:
+    n_estimators: [200, 300, 500, 800]
+    learning_rate: [0.02, 0.03, 0.05, 0.1]
+    num_leaves: [15, 31, 63, 127]
+    min_child_samples: [20, 50, 100, 200]
+    subsample: [0.7, 0.85, 1.0]
+    subsample_freq: [1]
+    colsample_bytree: [0.6, 0.8, 1.0]
+    reg_lambda: [0.0, 1.0, 10.0]
+
+calibration:
+  method: platt  # or none
+  end: 360  # validation steps up to here calibrate; later ones pick thresholds
+
+costs:
+  false_block: 500
+  review: 50
+  max_block_share: 0.001  # assumption: at most 0.1% of transactions blocked
+  max_review_share: 0.005  # assumption: at most 0.5% sent to review
+  grid: 300  # candidate cut-offs
+
+explain:
+  top_k: 3
+  global_rows: 20000  # rows sampled for the global chart; SHAP is slow on big trees
+  merge: {log_amount: amount}  # features reported under one name
+  texts:
+    amount: "amount is {value:,.0f}"
+    type: "transaction type is {value}"
+    hour: "made at hour {value:.0f}"
+    share_of_balance_sent: "sent {value:.0%} of balance"
+    sender_balance_zero: "sender balance was zero"
+    empties_sender: "amount covers the sender balance"
+    payee_received_count: "payee received {value:.0f} earlier payments"
+    payee_new_senders: "payee got money from {value:.0f} new senders in the last day"

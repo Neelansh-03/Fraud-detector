@@ -131,6 +131,8 @@ information from after the transaction. Not used in phase 1; decide in phase 2.
 | Model files and registry wait for phase 4 | Save every model | No final model exists yet |
 | Settings fixed in config, not tuned | Tune now | Tuning is phase 4 |
 
+(Superseded: these numbers still included hour. See the no-hour results below.)
+
 ### Results: full data, validation steps 337-384 (502 frauds in 776,876 rows, base rate 0.0646%)
 Trained on 4,784,775 rows (steps 1-336). PR-AUC with 95% bootstrap range.
 
@@ -158,3 +160,94 @@ Trained on 4,784,775 rows (steps 1-336). PR-AUC with 95% bootstrap range.
 
 ### Open for phase 4
 Choose the imbalance treatment for tuning. Suggestion: class weights, which keeps every row and invents none, since the three are tied.
+
+## Phase 4: tuning, calibration, thresholds, explanations
+
+### Choices
+
+| Choice | Alternative | Why and evidence |
+|---|---|---|
+| Class weights | Undersampling, SMOTENC | Neel's decision; the three were tied in phase 3 |
+| Random search, 20 trials, 3 time folds inside training | Grid or Bayesian search | Cheap. Folds checked 537, 560 and 488 frauds. Validation was not used to choose |
+| Tuned settings (trial 11) | Defaults (trial 1) | Mean fold PR-AUC 0.480 against 0.466; better in all three folds, but a small gain |
+| Platt scaling on steps 337-360 | Isotonic, no calibration | Raw scores predicted 22,395 frauds on the threshold part; calibrated 240; real 252. Brier 0.031 raw, 0.0004 calibrated |
+| Thresholds on steps 361-384 only | Same rows as calibration | Avoids choosing on the rows used to calibrate. The thresholds' own results are still slightly optimistic, because they were picked on these rows |
+| Limits: review at most 0.5%, block at most 0.1% (assumptions) | Cost alone | Cost alone reviews 15.8% of transactions (see below) |
+| Built-in LightGBM SHAP (`pred_contrib`) | shap library | Same TreeSHAP idea, no new package |
+| Calibration class imported by name from the command line | Class defined in the script | Found by checking: the saved model could not be loaded elsewhere. Fixed and covered by a test that runs the command in a separate process |
+| `pick` and `top_reasons` written by Claude | Written by Neel | Neel asked for it and deferred the explain-back (no time). Not yet explained back; revisit before interviews |
+
+(Superseded: these numbers still included hour. See the no-hour results below.)
+
+### Results: steps 361-384, full data (252 frauds in 375,594 rows; PR-AUC 0.547)
+
+| Policy | Frauds caught | Missed | Normal rows blocked | Normal rows reviewed | Cost |
+|---|---|---|---|---|---|
+| Rule, or allow everything | 0 | 252 | 0 | 0 | 335.6 million |
+| With limits (block 0.0909, review 0.0207) | 183 (72.6%) | 69 | 163 | 1,831 | 18.2 million |
+| No limits (block 0.613, review 0.00004) | 250 (99.2%) | 2 | 0 | 59,042 | 3.1 million |
+
+- With limits: 138 blocked frauds and 45 reviewed. Block precision 0.46. Recall: TRANSFER 0.87, CASH_OUT 0.58.
+- Without limits the cheapest policy reviews 59,222 of 375,594 rows (15.8%), because PaySim fraud amounts dwarf the example costs.
+- Costs are the plan's examples on simulated amounts, not a real bank's. "Rs" is a label, not a converted amount.
+
+### SHAP and artefact check
+- Mean absolute SHAP: type 2.80, share of balance sent 1.11, payee received count 0.78, empties sender 0.56, amount 0.44, sender balance zero 0.23, hour 0.21, payee new senders 0.16.
+- Retrained without each group (validation PR-AUC, 100 bootstrap rounds): all features 0.536; without type 0.389; without amount 0.349; without share group 0.458; without payee history 0.459; **without hour 0.258**.
+- Hour matters more than SHAP suggests. Likely an artefact: frauds come at a steady rate all day while normal traffic collapses at night, so a night hour alone is a strong sign of fraud (hour 4: 14 of 72 rows in phase 1). It is known before the transaction, so it is legal, but it may not hold in real data.
+- Ablations ran in a scratch script, not in the repo, and nothing was saved.
+
+### Decision (Neel): hour is left out of the main set
+- Alternative: keep it and report the gap.
+- Why: removing hour cut validation PR-AUC from 0.536 to 0.258, so most of the score came from
+  the simulator's timing. Hour is known before the transaction, but the steady fraud against
+  falling night traffic is an artefact. `use_hour: true` remains for the comparison only.
+- PLAN.md section 7 updated to match.
+
+### Tuning without hour (trial 5 of 20, three folds)
+Mean fold PR-AUC 0.280 against 0.272 for the settings tuned with hour. Small gain.
+Trial 11 repeated trial 1, so 19 distinct settings were tried.
+Final: 300 trees, learning rate 0.02, 127 leaves, 200 rows per leaf, subsample 0.85,
+column sample 0.8, reg_lambda 10.
+
+### Comparison without hour: full data, validation steps 337-384 (502 frauds, 776,876 rows)
+
+| Model | Imbalance | PR-AUC | 95% range |
+|---|---|---|---|
+| LightGBM | none | 0.268 | 0.228 to 0.304 |
+| LightGBM | class weights | 0.265 | 0.226 to 0.300 |
+| LightGBM | SMOTENC | 0.258 | 0.219 to 0.297 |
+| LightGBM | undersample | 0.250 | 0.211 to 0.284 |
+| Random forest | class weights | 0.233 | 0.197 to 0.269 |
+| Logistic regression | class weights | 0.018 | 0.015 to 0.022 |
+| Rule | - | 0.001 | 0.001 to 0.001 |
+| Report only: with hour | class weights | 0.514 | 0.477 to 0.561 |
+| Report only: share uncapped | class weights | 0.929 | 0.912 to 0.944 |
+| Report only: balance errors | class weights | 1.000 | 1.000 to 1.000 |
+
+- All four LightGBM treatments are tied, including none. Class weights stay (Neel's choice).
+- LightGBM's range overlaps random forest's, so the clear win seen with hour does not hold.
+- The gap to uncapped share (0.929) shows the cap still matters most.
+
+### Final model (run f38bf10eb24b49a9b558c5de750e7567): steps 361-384, full data
+252 frauds in 375,594 rows, PR-AUC 0.276, recall at 90% precision 0.190.
+
+| Policy | Frauds caught | Missed | Normal rows blocked | Normal rows reviewed | Cost |
+|---|---|---|---|---|---|
+| Rule, or allow everything | 0 | 252 | 0 | 0 | 335.6 million |
+| With limits (block 0.199, review 0.0274) | 150 (59.5%) | 102 | 0 | 1,706 | 36.4 million |
+| No limits (block 0.199, review 0.00003) | 251 (99.6%) | 1 | 0 | 59,043 | 3.1 million |
+
+- With limits: 43 frauds blocked, 107 reviewed. Recall CASH_OUT 0.39, TRANSFER 0.80.
+- Calibration: raw scores predicted 30,184 frauds, calibrated 225, real 252. Brier 0.0479 raw, 0.00059 calibrated.
+- Global SHAP (20,000 sampled rows): type 1.25, share 0.99, payee received count 0.32, amount 0.18,
+  empties sender 0.14, zero-balance flag 0.11, payee new senders 0.07.
+- All 43 blocked rows are fraud. They look like large CASH_OUTs that empty the account, so large
+  amounts may be another simulator artefact. Not investigated. Calibration is also least reliable at the top.
+- The thresholds were picked on these rows, so the costs are slightly optimistic.
+- Example reasons: "transaction type is CASH_OUT", "sent 100% of balance", "amount is 6,513,532".
+
+### Two bugs found and fixed
+- Saved models could not be loaded by another program (see above).
+- Global SHAP on all validation rows took more than 13 minutes with 127-leaf trees and was stopped.
+  It now uses 20,000 sampled rows (`explain.global_rows`).

@@ -80,7 +80,7 @@ information from after the transaction. Not used in phase 1; decide in phase 2.
 | Payee history stored at fit, strictly earlier steps | Same-step rows too | Order inside an hour is unknown; same-step rows could be later |
 | Sorted search for history counts | Loop over rows | Same results on random data (slow-loop test), much faster |
 | Dropped: sender transactions in same step, day | Keep both | Only 76 of 4,784,775 training-window rows repeat a sender in a step, and it counts later rows. Validation and test days never occur in training |
-| "Sender emptied" replaced by amount >= old balance | `newbalanceOrig == 0` | `newbalanceOrig` is known only after the transaction. PLAN.md section 7 still lists the old form |
+| "Sender emptied" replaced by amount >= old balance | `newbalanceOrig == 0` | `newbalanceOrig` is known only after the transaction. PLAN.md section 7 updated to match |
 | Balance errors only in a comparison set, never saved as a model | Use them | They use balances after the transaction; PLAN.md asks for the comparison |
 | Key logic written by Claude | Written by Neel | Neel asked for it. Share-sent was explained back; the two payee functions were not, and the rule was waived by Neel. Revisit before interviews |
 
@@ -114,3 +114,47 @@ information from after the transaction. Not used in phase 1; decide in phase 2.
 - Phase 3 reports the uncapped set (`share_cap: null`) beside the main set, as the
   artefact's effect. The main model uses the capped set.
 - Balance errors stay out of every saved model.
+
+## Phase 3: models and comparison
+
+### Choices
+
+| Choice | Alternative | Why and evidence |
+|---|---|---|
+| Rule, logistic regression, random forest, LightGBM | XGBoost, CatBoost, linear SVM, extra trees | LightGBM resolved as a prebuilt wheel and is quick on CPU; results below. XGBoost and CatBoost were not tried, so no claim that they are worse |
+| Same scaling for every model | Only for logistic regression | Logistic regression and SMOTE need it; trees do not mind |
+| Imbalance applied after features, training rows only | Resampling before features | Payee counts need complete rows; validation must stay real |
+| SMOTENC, not plain SMOTE | SMOTE | Keeps 0/1 columns as 0/1 |
+| PR-AUC with a 95% bootstrap range | PR-AUC alone | Few frauds, so single numbers mislead |
+| `evaluate.report` has no accuracy | Report accuracy | A never-flag model scores 99.9% |
+| MLflow with SQLite in mlruns/ | Plain files | Compare runs and settings; one database file. Metrics, plots and config are logged, no models yet |
+| Model files and registry wait for phase 4 | Save every model | No final model exists yet |
+| Settings fixed in config, not tuned | Tune now | Tuning is phase 4 |
+
+### Results: full data, validation steps 337-384 (502 frauds in 776,876 rows, base rate 0.0646%)
+Trained on 4,784,775 rows (steps 1-336). PR-AUC with 95% bootstrap range.
+
+| Model | Imbalance | PR-AUC | Range | Recall at 90% precision |
+|---|---|---|---|---|
+| LightGBM | undersample | 0.537 | 0.496 to 0.585 | 0.380 |
+| LightGBM | SMOTENC | 0.521 | 0.478 to 0.567 | 0.396 |
+| LightGBM | class weights | 0.512 | 0.472 to 0.557 | 0.373 |
+| Random forest | class weights | 0.400 | 0.361 to 0.447 | 0.235 |
+| LightGBM | none | 0.297 | 0.253 to 0.340 | 0.000 |
+| Logistic regression | class weights | 0.022 | 0.019 to 0.027 | 0.000 |
+| Rule (isFlaggedFraud) | - | 0.0006 | 0.0006 to 0.0007 | 0.000 |
+| Report only: LightGBM, share uncapped | class weights | 0.942 | 0.927 to 0.957 | 0.857 |
+| Report only: LightGBM + balance errors | class weights | 1.000 | 1.000 to 1.000 | 1.000 |
+
+### Reading the results
+- The three LightGBM treatments are tied: their ranges overlap. Undersampling is highest, but the gap is within the noise.
+- LightGBM beats random forest and logistic regression (ranges do not overlap), and no treatment is clearly worse than any treatment.
+- The same runs on the 10% sample (50 frauds) gave 0.590 for LightGBM with class weights and 0.584 without treatment.
+  The sample hid the gap that the full data shows, so it was not used to choose.
+- The uncapped share and the balance errors give near-perfect scores, which confirms they mark the simulator's fraud
+  and not skill. They are report-only and were never saved.
+- The capped main set still scores 0.51 to 0.54. Which features carry it is not yet known; check with SHAP in phase 4.
+  If one feature dominates, look for another simulator artefact.
+
+### Open for phase 4
+Choose the imbalance treatment for tuning. Suggestion: class weights, which keeps every row and invents none, since the three are tied.

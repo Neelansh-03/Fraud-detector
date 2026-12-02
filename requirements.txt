@@ -7,3 +7,6 @@ matplotlib==3.11.2
 ipykernel==7.4.0
 nbconvert==7.17.2
 scikit-learn==1.9.1
+lightgbm==4.7.0
+imbalanced-learn==0.14.2
+mlflow==3.18.0

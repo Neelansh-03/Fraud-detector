@@ -29,3 +29,30 @@ features:
 leakage:  # analysis inside the training period only
   fit_end: 264
   tree_max_depths: [4, 8, 12]  # deeper than 4: the main signal is one exact value
+
+training:
+  data: sample  # sample or full
+  model: lightgbm  # rule, logistic_regression, random_forest or lightgbm
+  imbalance: class_weight  # none, class_weight, undersample or smotenc
+
+models:
+  logistic_regression: {C: 1.0, max_iter: 1000}
+  random_forest: {n_estimators: 200, max_depth: 12, min_samples_leaf: 5, max_samples: 0.3, n_jobs: -1}
+  lightgbm: {n_estimators: 300, learning_rate: 0.05, num_leaves: 31, min_child_samples: 50, n_jobs: -1, verbose: -1}
+
+imbalance:
+  undersample_ratio: 0.05  # frauds per normal row after undersampling
+  smote_ratio: 0.05  # frauds per normal row after SMOTENC
+  smote_neighbors: 5
+
+evaluation:
+  bootstrap_rounds: 200
+
+comparison:  # what "python -m src.train" runs
+  models: [rule, logistic_regression, random_forest, lightgbm]
+  imbalance: [none, undersample, smotenc]
+
+mlflow:
+  tracking_uri: sqlite:///mlruns/mlflow.db
+  artifact_dir: mlruns/artifacts
+  experiment: upi-fraud

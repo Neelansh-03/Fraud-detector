@@ -251,3 +251,59 @@ column sample 0.8, reg_lambda 10.
 - Saved models could not be loaded by another program (see above).
 - Global SHAP on all validation rows took more than 13 minutes with 127-leaf trees and was stopped.
   It now uses 20,000 sampled rows (`explain.global_rows`).
+
+## Phase 5: serving
+
+### Payee history is looked up by payee
+- Alternative: scan all 4,784,775 stored rows per call (phase 4), or a live store such as Redis.
+- Why: scanning took about 7.7 s per score, and again for the reasons. Grouping rows by payee at fit
+  time gives the same numbers, tested against a slow loop. A live store is what production needs,
+  but it is outside this plan.
+- Evidence: after refitting (run 23e3d61268c04f199628535ad6938e02) all 52 metrics and 4 thresholds
+  equal run f38bf10eb24b49a9b558c5de750e7567 exactly.
+
+| Measured on this laptop | p50 | p95 |
+|---|---|---|
+| predict(), allowed (500 random validation rows) | 15 ms | 18 ms |
+| predict(), with reasons (200 rows) | 60 ms | 66 ms |
+| POST /score over HTTP, allowed (120 calls) | 21 ms | 26 ms |
+| POST /score over HTTP, with reasons (180 calls) | 68 ms | 74 ms |
+
+The first request after start-up takes about 1 s, because the payee index is built then.
+Model load is about 1 s. Reasons compute the features a second time.
+
+### Serving uses frozen history
+- History ends at step 336 for the saved model, so payments after it do not count.
+  The demo bundle also keeps validation rows for its example payees, so examples score exactly as
+  in the validation results. Alternative: update history per request, which needs a data store.
+- Accuracy for later steps will be lower than measured when history is missing. Phase 7 must supply it.
+
+### FastAPI, not Flask
+- Flask needs extra packages for validation and API docs. FastAPI checks types with pydantic and
+  documents itself at /docs. uvicorn is the server that runs it.
+- Inputs are only the six fields known before the transaction; any other field is rejected, as are
+  numbers sent as text (the schema's rule: never repaired).
+- Each batch row is scored alone, exactly as /score would. Rows in one batch do not affect each other.
+
+### Streamlit, not React
+- React needs a separate front-end and build. Streamlit is one Python file. It is less flexible.
+- The app always uses the committed bundle, so it behaves the same here and online.
+- Costs come from a table computed once by evaluate.decision_metrics, so cost is not calculated twice.
+
+### Demo bundle: app/demo
+- Full LightGBM model, history of the example payees only (2 MB against 73 MB).
+- Examples are 20 validation rows (steps 361-384), 4 per mix of fraud or normal and decision.
+  No normal row was blocked, so that mix has no example. PLAN.md section 16 says test transactions,
+  but the test set is not touched before phase 8.
+- The 20 examples are chosen to show every outcome, so they are not a fair sample: most real rows are allowed.
+- app/requirements.txt holds only the app's packages (Streamlit looks beside the app first).
+  Checked by running the app tests in a clean environment built from it.
+
+### PlattCalibrated lives in predict.py
+- Alternative: leave it in train.py. Then serving would import MLflow and imbalanced-learn.
+
+### Found while checking
+- The PR curve is a straight line from recall 0.22 to 0.30. This is real: 19 frauds share the
+  score 0.0979 with many normal rows, so one cut-off takes all of them.
+- Not done yet: deployment. It needs a GitHub repository and a Streamlit sign-in.
+- TestClient warns that httpx is deprecated in favour of httpx2. Tests still pass; left as planned.

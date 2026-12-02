@@ -135,6 +135,23 @@ def test_later_period_counts_fitted_history(busy: pd.DataFrame, feature_cfg: dic
     pd.testing.assert_frame_equal(pipeline.transform(late), full)
 
 
+def test_history_lookup_matches_reading_the_whole_history(
+    busy: pd.DataFrame, feature_cfg: dict
+) -> None:
+    early, late = busy[busy["step"] <= 30], busy[busy["step"] > 30]
+    builder = build_pipeline(feature_cfg).fit(early).named_steps["features"]
+    for rows in [late, late.tail(1), late.sample(frac=1, random_state=0)]:
+        out = builder.transform(rows)
+        everything = pd.concat([early, rows])
+        for i, row in rows.iterrows():
+            earlier = everything[
+                (everything["nameDest"] == row["nameDest"]) & (everything["step"] < row["step"])
+            ]
+            first = earlier.groupby("nameOrig")["step"].min()
+            assert out.loc[i, "payee_received_count"] == len(earlier)
+            assert out.loc[i, "payee_new_senders"] == (first >= row["step"] - WINDOW).sum()
+
+
 def test_one_row_with_unseen_payee(busy: pd.DataFrame, feature_cfg: dict) -> None:
     pipeline = build_pipeline(feature_cfg).fit(busy)
     row = busy.tail(1).assign(step=100, nameDest="M12345")

@@ -10,3 +10,7 @@ scikit-learn==1.9.1
 lightgbm==4.7.0
 imbalanced-learn==0.14.2
 mlflow==3.18.0
+fastapi==0.165.0
+uvicorn==0.55.0
+streamlit==1.68.0
+httpx==0.29.0

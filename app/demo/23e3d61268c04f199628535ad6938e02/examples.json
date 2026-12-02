@@ -1,0 +1,262 @@
+[
+  {
+    "txn": {
+      "step": 377,
+      "type": "CASH_OUT",
+      "amount": 255566.83,
+      "nameOrig": "C487878093",
+      "oldbalanceOrg": 1066.0,
+      "nameDest": "C1584778754"
+    },
+    "isFraud": 0,
+    "score": 0.00026593303516662356,
+    "decision": "allow"
+  },
+  {
+    "txn": {
+      "step": 376,
+      "type": "CASH_IN",
+      "amount": 477471.76,
+      "nameOrig": "C967049224",
+      "oldbalanceOrg": 2234220.53,
+      "nameDest": "C104678020"
+    },
+    "isFraud": 0,
+    "score": 1.0512062286567372e-06,
+    "decision": "allow"
+  },
+  {
+    "txn": {
+      "step": 384,
+      "type": "CASH_OUT",
+      "amount": 121251.25,
+      "nameOrig": "C1543190078",
+      "oldbalanceOrg": 0.0,
+      "nameDest": "C355133330"
+    },
+    "isFraud": 0,
+    "score": 2.1158269708058844e-06,
+    "decision": "allow"
+  },
+  {
+    "txn": {
+      "step": 371,
+      "type": "PAYMENT",
+      "amount": 13614.54,
+      "nameOrig": "C1428510109",
+      "oldbalanceOrg": 0.0,
+      "nameDest": "M486352661"
+    },
+    "isFraud": 0,
+    "score": 1.0102558479980108e-06,
+    "decision": "allow"
+  },
+  {
+    "txn": {
+      "step": 373,
+      "type": "TRANSFER",
+      "amount": 1992328.51,
+      "nameOrig": "C2136386576",
+      "oldbalanceOrg": 66080.0,
+      "nameDest": "C1948926286"
+    },
+    "isFraud": 0,
+    "score": 0.05823034395309041,
+    "decision": "review"
+  },
+  {
+    "txn": {
+      "step": 379,
+      "type": "TRANSFER",
+      "amount": 341735.85,
+      "nameOrig": "C2041444531",
+      "oldbalanceOrg": 8023.0,
+      "nameDest": "C858099208"
+    },
+    "isFraud": 0,
+    "score": 0.03518859654293088,
+    "decision": "review"
+  },
+  {
+    "txn": {
+      "step": 382,
+      "type": "TRANSFER",
+      "amount": 317137.68,
+      "nameOrig": "C1401499688",
+      "oldbalanceOrg": 54314.0,
+      "nameDest": "C351209684"
+    },
+    "isFraud": 0,
+    "score": 0.03353635197294499,
+    "decision": "review"
+  },
+  {
+    "txn": {
+      "step": 370,
+      "type": "TRANSFER",
+      "amount": 2617524.7,
+      "nameOrig": "C442847121",
+      "oldbalanceOrg": 51742.0,
+      "nameDest": "C212262628"
+    },
+    "isFraud": 0,
+    "score": 0.0979249327477125,
+    "decision": "review"
+  },
+  {
+    "txn": {
+      "step": 367,
+      "type": "CASH_OUT",
+      "amount": 435867.16,
+      "nameOrig": "C1210833971",
+      "oldbalanceOrg": 435867.16,
+      "nameDest": "C363013236"
+    },
+    "isFraud": 1,
+    "score": 0.0032671559398083287,
+    "decision": "allow"
+  },
+  {
+    "txn": {
+      "step": 375,
+      "type": "CASH_OUT",
+      "amount": 3724.3,
+      "nameOrig": "C1590896379",
+      "oldbalanceOrg": 3724.3,
+      "nameDest": "C297643406"
+    },
+    "isFraud": 1,
+    "score": 0.003306193090675401,
+    "decision": "allow"
+  },
+  {
+    "txn": {
+      "step": 375,
+      "type": "CASH_OUT",
+      "amount": 667733.81,
+      "nameOrig": "C1561647393",
+      "oldbalanceOrg": 667733.81,
+      "nameDest": "C471381554"
+    },
+    "isFraud": 1,
+    "score": 0.003120229799786323,
+    "decision": "allow"
+  },
+  {
+    "txn": {
+      "step": 372,
+      "type": "CASH_OUT",
+      "amount": 81814.51,
+      "nameOrig": "C1253505157",
+      "oldbalanceOrg": 81814.51,
+      "nameDest": "C1241749238"
+    },
+    "isFraud": 1,
+    "score": 0.0005129541447892396,
+    "decision": "allow"
+  },
+  {
+    "txn": {
+      "step": 382,
+      "type": "CASH_OUT",
+      "amount": 1465173.76,
+      "nameOrig": "C1834145577",
+      "oldbalanceOrg": 1465173.76,
+      "nameDest": "C2086301492"
+    },
+    "isFraud": 1,
+    "score": 0.26041964043408317,
+    "decision": "block"
+  },
+  {
+    "txn": {
+      "step": 370,
+      "type": "CASH_OUT",
+      "amount": 1634184.04,
+      "nameOrig": "C2122707559",
+      "oldbalanceOrg": 1634184.04,
+      "nameDest": "C737740255"
+    },
+    "isFraud": 1,
+    "score": 0.26625834039083046,
+    "decision": "block"
+  },
+  {
+    "txn": {
+      "step": 370,
+      "type": "TRANSFER",
+      "amount": 10000000.0,
+      "nameOrig": "C1802427135",
+      "oldbalanceOrg": 11653144.1,
+      "nameDest": "C1072055067"
+    },
+    "isFraud": 1,
+    "score": 0.19927322725385838,
+    "decision": "block"
+  },
+  {
+    "txn": {
+      "step": 380,
+      "type": "CASH_OUT",
+      "amount": 3070709.95,
+      "nameOrig": "C1489638562",
+      "oldbalanceOrg": 3070709.95,
+      "nameDest": "C1524302218"
+    },
+    "isFraud": 1,
+    "score": 0.3746592712896246,
+    "decision": "block"
+  },
+  {
+    "txn": {
+      "step": 377,
+      "type": "TRANSFER",
+      "amount": 489033.93,
+      "nameOrig": "C2125867805",
+      "oldbalanceOrg": 489033.93,
+      "nameDest": "C1378742285"
+    },
+    "isFraud": 1,
+    "score": 0.027360250731021427,
+    "decision": "review"
+  },
+  {
+    "txn": {
+      "step": 362,
+      "type": "TRANSFER",
+      "amount": 174.92,
+      "nameOrig": "C1554022122",
+      "oldbalanceOrg": 174.92,
+      "nameDest": "C380623487"
+    },
+    "isFraud": 1,
+    "score": 0.16644009381551125,
+    "decision": "review"
+  },
+  {
+    "txn": {
+      "step": 361,
+      "type": "TRANSFER",
+      "amount": 299016.86,
+      "nameOrig": "C1499900306",
+      "oldbalanceOrg": 299016.86,
+      "nameDest": "C1983606729"
+    },
+    "isFraud": 1,
+    "score": 0.034829454065264887,
+    "decision": "review"
+  },
+  {
+    "txn": {
+      "step": 383,
+      "type": "TRANSFER",
+      "amount": 106601.15,
+      "nameOrig": "C1575202335",
+      "oldbalanceOrg": 106601.15,
+      "nameDest": "C278215975"
+    },
+    "isFraud": 1,
+    "score": 0.0690100484002393,
+    "decision": "review"
+  }
+]

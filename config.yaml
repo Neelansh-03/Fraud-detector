@@ -99,3 +99,15 @@ explain:
     empties_sender: "amount covers the sender balance"
     payee_received_count: "payee received {value:.0f} earlier payments"
     payee_new_senders: "payee got money from {value:.0f} new senders in the last day"
+
+serving:
+  log_path: logs/predictions.jsonl
+  max_batch: 100
+  max_step: 100000  # rejects nonsense; the data ends at 743
+  max_id_length: 20
+
+demo:  # the small committed bundle used by the Streamlit app
+  root: app/demo
+  examples_per_group: 4  # per mix of fraud or normal and decision
+  cutoffs: 40  # cut-off values offered by the slider
+  curve_points: 300

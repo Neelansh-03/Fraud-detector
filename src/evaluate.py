@@ -132,6 +132,33 @@ def pr_figure(y: pd.Series, scores: np.ndarray, title: str) -> Figure:
     return figure
 
 
+def pr_points(y: pd.Series, scores: np.ndarray, points: int) -> pd.DataFrame:
+    """The precision-recall curve thinned to about this many points, dense at the top scores."""
+    precision, recall, _ = precision_recall_curve(y, scores)
+    keep = len(recall) - np.unique(np.geomspace(1, len(recall), points).astype(int))
+    return pd.DataFrame({"recall": recall[keep], "precision": precision[keep]})
+
+
+def cutoff_table(
+    y: pd.Series,
+    scores: np.ndarray,
+    amounts: pd.Series,
+    types: pd.Series,
+    cutoffs: np.ndarray,
+    costs: dict[str, Any],
+) -> pd.DataFrame:
+    """What every pair of cut-offs (block >= review) does, one row per pair."""
+    return pd.DataFrame(
+        [
+            {"block": block, "review": review}
+            | decision_metrics(y, scores, amounts, types, {"block": block, "review": review}, costs)
+            for block in cutoffs
+            for review in cutoffs
+            if block >= review
+        ]
+    )
+
+
 def comparison_table(results: list[dict[str, Any]]) -> pd.DataFrame:
     """One row per run, best PR-AUC first."""
     return pd.DataFrame(results).sort_values("pr_auc", ascending=False).reset_index(drop=True)

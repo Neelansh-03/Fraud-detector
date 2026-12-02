@@ -1,0 +1,139 @@
+calibration:
+  end: 360
+  method: platt
+comparison:
+  imbalance:
+  - none
+  - undersample
+  - smotenc
+  models:
+  - rule
+  - logistic_regression
+  - random_forest
+  - lightgbm
+costs:
+  false_block: 500
+  grid: 300
+  max_block_share: 0.001
+  max_review_share: 0.005
+  review: 50
+eda:
+  max_step: 336
+evaluation:
+  bootstrap_rounds: 200
+explain:
+  global_rows: 20000
+  merge:
+    log_amount: amount
+  texts:
+    amount: amount is {value:,.0f}
+    empties_sender: amount covers the sender balance
+    hour: made at hour {value:.0f}
+    payee_new_senders: payee got money from {value:.0f} new senders in the last day
+    payee_received_count: payee received {value:.0f} earlier payments
+    sender_balance_zero: sender balance was zero
+    share_of_balance_sent: sent {value:.0%} of balance
+    type: transaction type is {value}
+  top_k: 3
+features:
+  hours_per_day: 24
+  new_sender_window: 24
+  set: honest
+  share_cap: 1.0
+  use_hour: false
+  zero_balance_share: 0.0
+imbalance:
+  smote_neighbors: 5
+  smote_ratio: 0.05
+  undersample_ratio: 0.05
+leakage:
+  fit_end: 264
+  tree_max_depths:
+  - 4
+  - 8
+  - 12
+mlflow:
+  artifact_dir: mlruns/artifacts
+  experiment: upi-fraud
+  tracking_uri: sqlite:///mlruns/mlflow.db
+models:
+  lightgbm:
+    colsample_bytree: 0.8
+    learning_rate: 0.02
+    min_child_samples: 200
+    n_estimators: 300
+    n_jobs: -1
+    num_leaves: 127
+    reg_lambda: 10.0
+    subsample: 0.85
+    subsample_freq: 1
+    verbose: -1
+  logistic_regression:
+    C: 1.0
+    max_iter: 1000
+  random_forest:
+    max_depth: 12
+    max_samples: 0.3
+    min_samples_leaf: 5
+    n_estimators: 200
+    n_jobs: -1
+parquet:
+  compression: zstd
+paths:
+  artifacts: artifacts
+  parquet: data/processed/paysim.parquet
+  raw_csv: data/raw/paysim.csv
+  sample: data/sample/paysim_sample.parquet
+sample:
+  payee_fraction: 0.1
+seed: 42
+split:
+  test_end: 408
+  train_end: 336
+  val_end: 384
+training:
+  data: full
+  imbalance: class_weight
+  model: lightgbm
+tuning:
+  fold_ends:
+  - 192
+  - 240
+  - 288
+  fold_length: 48
+  space:
+    colsample_bytree:
+    - 0.6
+    - 0.8
+    - 1.0
+    learning_rate:
+    - 0.02
+    - 0.03
+    - 0.05
+    - 0.1
+    min_child_samples:
+    - 20
+    - 50
+    - 100
+    - 200
+    n_estimators:
+    - 200
+    - 300
+    - 500
+    - 800
+    num_leaves:
+    - 15
+    - 31
+    - 63
+    - 127
+    reg_lambda:
+    - 0.0
+    - 1.0
+    - 10.0
+    subsample:
+    - 0.7
+    - 0.85
+    - 1.0
+    subsample_freq:
+    - 1
+  trials: 20

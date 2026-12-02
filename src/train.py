@@ -3,6 +3,7 @@
 import argparse
 import copy
 import hashlib
+import json
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from sklearn.preprocessing import StandardScaler
 from src import evaluate, explain, imbalance, registry, threshold
 from src.features import build_pipeline
 from src.load import load, read_config
+from src.predict import INPUT_FIELDS, PlattCalibrated, decide
 from src.split import time_split
 
 MODELS = {
@@ -57,26 +59,6 @@ def fit_model(cfg: dict[str, Any], train: pd.DataFrame) -> Any:
     model = MODELS[name](**cfg["models"][name], random_state=cfg["seed"])
     model.fit(X, y, sample_weight=weights)
     return Pipeline([("features", features), ("scale", scaler), ("model", model)])
-
-
-class PlattCalibrated:
-    """Turn a model's scores into probabilities with a logistic curve."""
-
-    def __init__(self, base: Any) -> None:
-        self.base = base
-
-    @staticmethod
-    def _log_odds(scores: np.ndarray) -> np.ndarray:
-        clipped = np.clip(scores, 1e-9, 1 - 1e-9)
-        return np.log(clipped / (1 - clipped)).reshape(-1, 1)
-
-    def fit(self, X: pd.DataFrame, y: pd.Series) -> "PlattCalibrated":
-        scores = evaluate.fraud_scores(self.base, X)
-        self.curve_ = LogisticRegression(C=np.inf, max_iter=1000).fit(self._log_odds(scores), y)
-        return self
-
-    def predict_proba(self, X: pd.DataFrame) -> np.ndarray:
-        return self.curve_.predict_proba(self._log_odds(evaluate.fraud_scores(self.base, X)))
 
 
 def start_mlflow(cfg: dict[str, Any]) -> None:
@@ -231,15 +213,61 @@ def final(cfg: dict[str, Any]) -> str:
     return run_id
 
 
+def export_demo(cfg: dict[str, Any]) -> Path:
+    """Write the small bundle the app uses: same model, history of the example payees only.
+
+    Examples come from the validation steps that picked the thresholds. Test rows stay unused.
+    """
+    settings, artifacts = cfg["demo"], cfg["paths"]["artifacts"]
+    run = registry.load(registry.current(artifacts), artifacts)
+    train, val, _ = time_split(_load_once(data_path(run.cfg)), run.cfg)
+    late = (val["step"] > run.cfg["calibration"]["end"]).to_numpy()
+    scores, chosen = evaluate.fraud_scores(run.model, val)[late], val[late]
+    decisions = [decide(score, run.thresholds) for score in scores]
+
+    groups = chosen.assign(score=scores, decision=decisions).groupby(["isFraud", "decision"])
+    examples = pd.concat(
+        [
+            group.sample(min(len(group), settings["examples_per_group"]), random_state=cfg["seed"])
+            for _, group in groups
+        ]
+    )
+    model = copy.deepcopy(run.model)
+    history = pd.concat([train, val])
+    model.base.named_steps["features"].fit(history[history["nameDest"].isin(examples["nameDest"])])
+
+    root = settings["root"]
+    folder = registry.save(run.run_id, model, run.cfg, run.metrics, run.thresholds, root)
+    registry.set_current(run.run_id, root)
+    records = [
+        {"txn": row[INPUT_FIELDS].to_dict(), **row[["isFraud", "score", "decision"]].to_dict()}
+        for _, row in examples.iterrows()
+    ]
+    (folder / "examples.json").write_text(json.dumps(records, indent=2), encoding="utf-8")
+    y, amounts, types = chosen["isFraud"], chosen["amount"], chosen["type"]
+    cutoffs = np.union1d(
+        threshold.candidates(scores, settings["cutoffs"]),
+        [run.thresholds["block"], run.thresholds["review"]],
+    )
+    table = evaluate.cutoff_table(y, scores, amounts, types, cutoffs, run.cfg["costs"])
+    table.to_csv(folder / "cutoffs.csv", index=False)
+    points = evaluate.pr_points(y, scores, settings["curve_points"])
+    points.to_csv(folder / "pr_curve.csv", index=False)
+    return folder
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--final", action="store_true", help="fit and save the final model")
     parser.add_argument("--data", choices=["sample", "full"], help="override training.data")
+    parser.add_argument("--demo", action="store_true", help="export the current run for the app")
     options = parser.parse_args()
     settings = read_config()
     if options.data:
         settings["training"]["data"] = options.data
-    if options.final:
+    if options.demo:
+        print("wrote", export_demo(settings))
+    elif options.final:
         print("run_id", final(settings))
     else:
         print(compare(settings).to_string())

@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -9,7 +10,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from src import evaluate, registry, train
+from src import evaluate, predict, registry, train
 from src.load import load
 from src.split import time_split
 
@@ -104,4 +105,31 @@ def test_model_saved_by_the_command_line_loads_here(train_cfg: dict, tmp_path: P
     assert done.returncode == 0, done.stderr[-2000:]
     root = train_cfg["paths"]["artifacts"]
     saved = registry.load(registry.current(root), root)
-    assert type(saved.model).__module__ == "src.train"
+    assert type(saved.model).__module__ == "src.predict"
+
+
+def test_demo_bundle_scores_its_examples_like_the_full_model(
+    train_cfg: dict, tmp_path: Path
+) -> None:
+    train_cfg["paths"]["artifacts"] = str(tmp_path / "models")
+    train_cfg["calibration"] = {"method": "platt", "end": 70}
+    train_cfg["demo"].update(root=str(tmp_path / "demo"), cutoffs=5, curve_points=20)
+    run_id = train.final(train_cfg)
+    folder = train.export_demo(train_cfg)
+    predict.current_run.cache_clear()
+    examples = json.loads((folder / "examples.json").read_text())
+    assert examples
+    for example in examples:
+        found = predict.predict(example["txn"], train_cfg["demo"]["root"])
+        assert found["score"] == pytest.approx(example["score"], abs=1e-12)
+        assert found["decision"] == example["decision"]
+        assert found["model_version"] == run_id
+        assert 70 < example["txn"]["step"] <= 80  # validation, never test or live
+
+    table = pd.read_csv(folder / "cutoffs.csv")
+    saved = registry.load(run_id, train_cfg["demo"]["root"])
+    row = table[(table["block"] == saved.thresholds["block"]) & (table["review"] == saved.thresholds["review"])]
+    assert row["cost"].item() == saved.metrics["cost"]
+    assert (table["block"] >= table["review"]).all()
+    curve = pd.read_csv(folder / "pr_curve.csv")
+    assert curve["recall"].between(0, 1).all() and len(curve) <= 20

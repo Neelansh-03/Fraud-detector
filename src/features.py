@@ -107,7 +107,11 @@ class FeatureBuilder(TransformerMixin, BaseEstimator):
     def fit(self, X: pd.DataFrame, y: object = None) -> "FeatureBuilder":
         if self.feature_set not in FEATURE_SETS:
             raise ValueError(f"Unknown feature set: {self.feature_set}")
-        self.history_ = X[HISTORY_COLUMNS].reset_index(drop=True)
+        # Rows grouped by payee: payee i owns rows payee_start_[i] to payee_start_[i + 1].
+        codes, self.payees_ = pd.factorize(X["nameDest"])
+        order = np.argsort(codes, kind="stable")
+        self.history_ = X[HISTORY_COLUMNS].iloc[order].reset_index(drop=True)
+        self.payee_start_ = np.concatenate([[0], np.cumsum(np.bincount(codes))])
         return self
 
     def transform(self, X: pd.DataFrame) -> pd.DataFrame:
@@ -132,10 +136,21 @@ class FeatureBuilder(TransformerMixin, BaseEstimator):
             features["payee_balance_error"] = X["oldbalanceDest"] + X["amount"] - X["newbalanceDest"]
         return features
 
+    def _stored_rows(self, payees: np.ndarray) -> pd.DataFrame:
+        """The stored rows of these payees only, without reading the rest."""
+        found = self.payees_.get_indexer(payees)
+        found = found[found >= 0]
+        starts = self.payee_start_[found]
+        sizes = self.payee_start_[found + 1] - starts
+        # 0, 1, 2, ... shifted so that each payee's run begins at its own start
+        shift = np.repeat(starts - (np.cumsum(sizes) - sizes), sizes)
+        return self.history_.iloc[np.arange(sizes.sum()) + shift]
+
     def _payee_features(self, X: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
         # Stored rows from before this period, plus this period itself. The
         # strictly-earlier rule inside each function handles the rest.
-        stored = self.history_[self.history_["step"] < X["step"].min()]
+        stored = self._stored_rows(X["nameDest"].unique())
+        stored = stored[stored["step"] < X["step"].min()]
         history = pd.concat([stored, X[HISTORY_COLUMNS]], ignore_index=True)
         first = history.sort_values("step").drop_duplicates(["nameDest", "nameOrig"])
 

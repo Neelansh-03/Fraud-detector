@@ -31,7 +31,8 @@ def test_load_rejects_unknown_file_type() -> None:
         load("data.txt")
 
 
-def test_project_config_has_phase_0_settings() -> None:
+def test_project_config_has_required_settings() -> None:
     cfg = read_config()
     assert set(cfg["paths"]) >= {"raw_csv", "parquet", "sample"}
     assert 0 < cfg["sample"]["payee_fraction"] < 1
+    assert cfg["eda"]["max_step"] >= 1

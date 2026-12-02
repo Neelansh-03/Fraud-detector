@@ -10,3 +10,6 @@ sample:
   payee_fraction: 0.10
 
 seed: 42
+
+eda:
+  max_step: 336  # the notebook must not see later rows

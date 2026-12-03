@@ -329,3 +329,14 @@ Model load is about 1 s. Reasons compute the features a second time.
 - The example box was confusing (it is a search over examples, not a field). It is now labelled
   optional, with a line saying to edit the fields to score your own transaction.
 - Each re-export adds about 33 MB to git history, so export only when the model changes.
+
+### Bug found online: a stale model after an update
+- After pushing the bigger bundle, the live app scored drawn transactions with the old 2 MB model:
+  one fraud showed 0.0234% online against 0.0533% exported. The old bundle gives exactly 0.0234%.
+- Cause: `predict.current_run` cached the model for the life of the process. Streamlit updated the
+  files without restarting, so the new pool was read but the old model stayed in memory.
+- Fix: the cache key now includes the run id and the model file's write time and size
+  (`registry.stamp`), so a changed file is read again. The app's caches use the same key.
+  Alternative: reboot by hand after every update. The check costs about 0.2 ms per score.
+- Tests: a replaced model file and a switched current run are both picked up; an unchanged file
+  is not read again.

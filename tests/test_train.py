@@ -116,7 +116,6 @@ def test_demo_bundle_scores_its_examples_like_the_full_model(
     train_cfg["demo"].update(root=str(tmp_path / "demo"), cutoffs=5, curve_points=20)
     run_id = train.final(train_cfg)
     folder = train.export_demo(train_cfg)
-    predict.current_run.cache_clear()
     examples = json.loads((folder / "examples.json").read_text())
     assert examples
     for example in examples:

@@ -38,9 +38,24 @@ class PlattCalibrated:
 
 
 @lru_cache(maxsize=2)
+def _load(root: str | None, run_id: str, stamp: tuple[int, int]) -> registry.SavedRun:
+    return registry.load(run_id, root)
+
+
+def bundle_version(root: str | None) -> tuple[str, int, int]:
+    """The current run id and its model file's stamp. It changes whenever either changes."""
+    run_id = registry.current(root)
+    return (run_id, *registry.stamp(run_id, root))
+
+
 def current_run(root: str | None) -> registry.SavedRun:
-    """The run in use, read from disk once. None means the configured artifacts folder."""
-    return registry.load(registry.current(root), root)
+    """The run in use. None means the configured artifacts folder.
+
+    Kept in memory, but read again when the current run or its model file changes, so a running
+    service never keeps an old model after an update.
+    """
+    run_id, written, size = bundle_version(root)
+    return _load(root, run_id, (written, size))
 
 
 def decide(score: float, thresholds: dict[str, float]) -> str:

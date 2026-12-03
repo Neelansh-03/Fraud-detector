@@ -1,7 +1,9 @@
+import os
 import subprocess
 import sys
 from pathlib import Path
 
+import joblib
 import pandas as pd
 import pytest
 
@@ -15,7 +17,6 @@ def root(train_cfg: dict, tmp_path: Path) -> str:
     train_cfg["paths"]["artifacts"] = str(tmp_path / "models")
     train_cfg["calibration"] = {"method": "platt", "end": 70}
     train.final(train_cfg)
-    predict.current_run.cache_clear()
     return train_cfg["paths"]["artifacts"]
 
 
@@ -73,3 +74,29 @@ def test_serving_does_not_import_training_tools() -> None:
     project = Path(__file__).resolve().parents[1]
     done = subprocess.run([sys.executable, "-c", code], cwd=project, capture_output=True, text=True)
     assert done.stdout.strip() == "set()", done.stderr
+
+
+def test_the_model_is_kept_in_memory_while_its_file_is_unchanged(root: str) -> None:
+    assert predict.current_run(root) is predict.current_run(root)
+
+
+def test_a_replaced_model_file_is_read_again(root: str, txn: dict, train_cfg: dict) -> None:
+    """A running service must not keep scoring with the old model after an update."""
+    before = predict.predict(txn, root)["score"]
+    run_id = registry.current(root)
+    rows = load(train.data_path(train_cfg)).iloc[:300]
+    other = train.fit_model(train_cfg, rows.assign(isFraud=(rows["amount"] > 500).astype("int64")))
+    old = registry.stamp(run_id, root)
+    joblib.dump(other, Path(root) / run_id / "model.joblib")
+    os.utime(Path(root) / run_id / "model.joblib", ns=(old[0] + 10**9, old[0] + 10**9))
+    after = predict.predict(txn, root)["score"]
+    assert after == fraud_scores(other, pd.DataFrame([txn]))[0]
+    assert after != before
+
+
+def test_switching_the_current_run_is_noticed(root: str, txn: dict) -> None:
+    run = predict.current_run(root)
+    registry.save("second", run.model, run.cfg, run.metrics, {"block": 2.0, "review": 2.0}, root)
+    registry.set_current("second", root)
+    found = predict.predict(txn, root)
+    assert found["model_version"] == "second" and found["decision"] == "allow"

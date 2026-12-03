@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import joblib
 import numpy as np
 import pytest
 
@@ -35,3 +36,10 @@ def test_a_run_is_never_overwritten(tmp_path: Path) -> None:
     registry.save("run1", "model", {}, {}, {}, tmp_path)
     with pytest.raises(FileExistsError):
         registry.save("run1", "model", {}, {}, {}, tmp_path)
+
+
+def test_stamp_changes_when_the_model_file_is_replaced(tmp_path: Path) -> None:
+    registry.save("run1", "model", {}, {}, {}, tmp_path)
+    before = registry.stamp("run1", tmp_path)
+    joblib.dump("a different model", tmp_path / "run1" / "model.joblib")
+    assert registry.stamp("run1", tmp_path) != before

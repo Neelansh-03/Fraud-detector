@@ -54,6 +54,12 @@ def load(run_id: str, root: str | Path | None = None) -> SavedRun:
     )
 
 
+def stamp(run_id: str, root: str | Path | None = None) -> tuple[int, int]:
+    """When the model file was last written, and its size. Both change when the file is replaced."""
+    info = (_root(root) / run_id / "model.joblib").stat()
+    return info.st_mtime_ns, info.st_size
+
+
 def set_current(run_id: str, root: str | Path | None = None) -> None:
     if not (_root(root) / run_id / "model.joblib").exists():
         raise FileNotFoundError(f"No saved model for run {run_id}")

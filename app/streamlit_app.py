@@ -15,7 +15,7 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.load import read_config  # noqa: E402
-from src.predict import current_run, predict  # noqa: E402
+from src.predict import bundle_version, current_run, predict  # noqa: E402
 from src.schema import ID_PATTERN, TRANSACTION_TYPES  # noqa: E402
 
 CFG = read_config()
@@ -34,21 +34,37 @@ def bundle_file(name: str) -> Path:
     return Path(ROOT) / current_run(ROOT).run_id / name
 
 
+# The bundle's files are written together, so the model file's stamp stands for all of them.
+# Passing it to the cached readers makes them read again after a new export.
+
+
 @st.cache_data
-def examples() -> list[dict[str, Any]]:
+def _examples(version: tuple) -> list[dict[str, Any]]:
     return json.loads(bundle_file("examples.json").read_text(encoding="utf-8"))
 
 
 @st.cache_data
-def table(name: str) -> pd.DataFrame:
+def _table(name: str, version: tuple) -> pd.DataFrame:
     return pd.read_csv(bundle_file(name))
 
 
 @st.cache_resource
-def pool() -> pd.DataFrame | None:
+def _pool(version: tuple) -> pd.DataFrame | None:
     """Every transaction of the threshold steps, if the bundle has them. Shared, never changed."""
     path = bundle_file(CFG["demo"]["pool_file"])
     return pd.read_parquet(path) if path.exists() else None
+
+
+def examples() -> list[dict[str, Any]]:
+    return _examples(bundle_version(ROOT))
+
+
+def table(name: str) -> pd.DataFrame:
+    return _table(name, bundle_version(ROOT))
+
+
+def pool() -> pd.DataFrame | None:
+    return _pool(bundle_version(ROOT))
 
 
 def use_example() -> None:

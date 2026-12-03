@@ -23,7 +23,6 @@ def client(train_cfg: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     train_cfg["paths"]["artifacts"] = root
     train_cfg["calibration"] = {"method": "platt", "end": 70}
     train.final(train_cfg)
-    predict.current_run.cache_clear()
     monkeypatch.setattr(api, "MODEL_ROOT", root)
     monkeypatch.setitem(api.SETTINGS, "log_path", str(tmp_path / "logs" / "p.jsonl"))
     with TestClient(api.app) as client:

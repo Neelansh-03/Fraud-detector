@@ -14,9 +14,9 @@ import streamlit as st
 # Streamlit puts app/ on the import path; src/ sits one level up.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.load import read_config  # noqa: E402
-from src.predict import bundle_version, current_run, predict  # noqa: E402
-from src.schema import ID_PATTERN, TRANSACTION_TYPES  # noqa: E402
+from src.load import read_config
+from src.predict import bundle_version, current_run, predict
+from src.schema import ID_PATTERN, TRANSACTION_TYPES
 
 CFG = read_config()
 ROOT = CFG["demo"]["root"]
@@ -129,16 +129,26 @@ def score_page() -> None:
             key=f"balance{key}",
         )
         step = right.number_input(
-            "Step (hour number)", 1, CFG["serving"]["max_step"], int(start["step"]), key=f"step{key}"
+            "Step (hour number)",
+            1,
+            CFG["serving"]["max_step"],
+            int(start["step"]),
+            key=f"step{key}",
         )
         sender = left.text_input("Sender id", start["nameOrig"], key=f"sender{key}")
         payee = right.text_input("Payee id", start["nameDest"], key=f"payee{key}")
         pressed = st.form_submit_button("Score")
-    st.caption("A payee with no earlier payments in this demo has no history here, so it counts as new.")
+    st.caption(
+        "A payee with no earlier payments in this demo has no history here, so it counts as new."
+    )
     if not pressed:
         return
 
-    bad = [n for n, v in [("Sender id", sender), ("Payee id", payee)] if not re.fullmatch(ID_PATTERN, v)]
+    bad = [
+        n
+        for n, v in [("Sender id", sender), ("Payee id", payee)]
+        if not re.fullmatch(ID_PATTERN, v)
+    ]
     if bad:
         st.error(f"{' and '.join(bad)} must be C or M followed by digits, such as C123.")
         return
@@ -209,7 +219,9 @@ def report_page() -> None:
     cells[2].metric("Normal reviewed", f"{row['review_normal']:,.0f}")
     cells[3].metric("Cost (millions)", f"{row['cost'] / 1e6:,.1f}")
     st.caption(f"Allowing everything would cost {found['cost_allow_all'] / 1e6:,.1f} million.")
-    st.caption("The starting cut-offs also obey limits on how many rows may be blocked and reviewed.")
+    st.caption(
+        "The starting cut-offs also obey limits on how many rows may be blocked and reviewed."
+    )
 
     finite = same_block[same_block["review"] != float("inf")].assign(
         cost_millions=lambda t: t["cost"] / 1e6

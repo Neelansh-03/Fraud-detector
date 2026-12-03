@@ -111,7 +111,15 @@ def test_each_scored_transaction_is_logged(client: TestClient) -> None:
     client.post("/score/batch", json=[GOOD, GOOD])
     lines = log_lines()
     assert len(lines) == 3
-    assert set(lines[0]) == {"time", "inputs", "score", "decision", "latency_ms", "model_version"}
+    assert set(lines[0]) == {
+        "time",
+        "request_id",
+        "inputs",
+        "score",
+        "decision",
+        "latency_ms",
+        "model_version",
+    }
     assert lines[0]["inputs"] == GOOD
 
 
@@ -122,3 +130,62 @@ def test_health_and_model_info(client: TestClient) -> None:
     assert info["model_version"] == version
     assert {"block", "review"} <= set(info["thresholds"])
     assert "pr_auc" in info["metrics"]
+
+
+def stderr_events(capsys: pytest.CaptureFixture[str], event: str) -> list[dict[str, Any]]:
+    found = [
+        json.loads(line) for line in capsys.readouterr().err.splitlines() if line.startswith("{")
+    ]
+    return [line for line in found if line["event"] == event]
+
+
+def test_every_response_has_a_request_id(client: TestClient) -> None:
+    made = client.get("/health").headers["X-Request-ID"]
+    assert len(made) == 32
+    assert client.get("/health", headers={"X-Request-ID": "abc-123"}).headers["X-Request-ID"] == (
+        "abc-123"
+    )
+    unsafe = client.get("/health", headers={"X-Request-ID": "bad id; drop table"})
+    assert len(unsafe.headers["X-Request-ID"]) == 32
+
+
+def test_each_request_is_logged_as_json(
+    client: TestClient, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capsys.readouterr()
+    client.post("/score", json={**GOOD, "amount": -1.0}, headers={"X-Request-ID": "r-1"})
+    (line,) = stderr_events(capsys, "request")
+    assert line["request_id"] == "r-1" and line["path"] == "/score"
+    assert line["status"] == 422 and line["method"] == "POST" and line["latency_ms"] >= 0
+
+
+def test_the_prediction_log_shares_the_request_id(client: TestClient) -> None:
+    given = client.post("/score/batch", json=[GOOD, GOOD]).headers["X-Request-ID"]
+    assert [line["request_id"] for line in log_lines()] == [given, given]
+
+
+def test_a_crash_gives_a_short_json_error_and_a_logged_traceback(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def broken(txn: dict, root: str | None) -> dict:
+        raise RuntimeError("secret internal detail")
+
+    monkeypatch.setattr(api, "predict", broken)
+    capsys.readouterr()
+    answer = client.post("/score", json=GOOD, headers={"X-Request-ID": "crash-1"})
+    assert answer.status_code == 500
+    assert answer.json() == {
+        "errors": [{"field": "server", "problem": "internal error"}],
+        "request_id": "crash-1",
+    }
+    assert "secret" not in answer.text
+    (failed,) = stderr_events(capsys, "request_failed")
+    assert "RuntimeError: secret internal detail" in failed["error"]
+    assert log_lines() == []
+
+
+def test_the_model_folder_can_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(api.MODEL_ROOT_VARIABLE, raising=False)
+    assert api.model_root() == api.SETTINGS["model_root"]
+    monkeypatch.setenv(api.MODEL_ROOT_VARIABLE, "app/demo")
+    assert api.model_root() == "app/demo"

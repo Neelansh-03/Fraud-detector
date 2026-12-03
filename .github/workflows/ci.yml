@@ -1,0 +1,48 @@
+# Runs on every push and pull request: lint, tests (with the quality gate), and the Docker image.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read  # the jobs only read the code
+
+concurrency:  # a newer push cancels an older run of the same branch
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install pinned packages
+        run: python -m pip install -r requirements.txt
+      - name: Lint
+        run: python -m ruff check .
+      - name: Tests and quality gate
+        run: python -m pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image
+        run: docker build -t fraud-detector .
+      - name: Start it and check /health
+        run: |
+          docker run -d --name api -p 8000:8000 fraud-detector
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health; then exit 0; fi
+            sleep 2
+          done
+          docker logs api
+          exit 1

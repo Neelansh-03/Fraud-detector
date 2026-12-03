@@ -132,8 +132,12 @@ class FeatureBuilder(TransformerMixin, BaseEstimator):
             features["hour"] = hour_of_day(X["step"], self.hours_per_day)
         features["payee_received_count"], features["payee_new_senders"] = self._payee_features(X)
         if self.feature_set == "with_balance_errors":
-            features["sender_balance_error"] = X["oldbalanceOrg"] - X["amount"] - X["newbalanceOrig"]
-            features["payee_balance_error"] = X["oldbalanceDest"] + X["amount"] - X["newbalanceDest"]
+            features["sender_balance_error"] = (
+                X["oldbalanceOrg"] - X["amount"] - X["newbalanceOrig"]
+            )
+            features["payee_balance_error"] = (
+                X["oldbalanceDest"] + X["amount"] - X["newbalanceDest"]
+            )
         return features
 
     def _stored_rows(self, payees: np.ndarray) -> pd.DataFrame:

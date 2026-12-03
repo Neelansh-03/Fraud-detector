@@ -13,7 +13,9 @@ from src.split import time_split
 def test_saved_model_gives_identical_scores(train_cfg: dict, tmp_path: Path) -> None:
     rows, val, _ = time_split(load(train.data_path(train_cfg)), train_cfg)
     model = train.fit_model(train_cfg, rows)
-    registry.save("run1", model, train_cfg, {"pr_auc": 0.5}, {"block": 0.9, "review": 0.1}, tmp_path)
+    registry.save(
+        "run1", model, train_cfg, {"pr_auc": 0.5}, {"block": 0.9, "review": 0.1}, tmp_path
+    )
     saved = registry.load("run1", tmp_path)
     np.testing.assert_array_equal(fraud_scores(model, val), fraud_scores(saved.model, val))
     assert saved.cfg == train_cfg

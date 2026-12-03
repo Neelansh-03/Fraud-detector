@@ -1,0 +1,13 @@
+# Only src/, app/ and config.yaml are copied; this keeps everything else out of the build.
+.git
+.venv
+data
+artifacts
+mlruns
+logs
+notebooks
+tests
+**/__pycache__
+.pytest_cache
+.ruff_cache
+*.md

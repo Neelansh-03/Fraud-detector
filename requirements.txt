@@ -14,3 +14,4 @@ fastapi==0.165.0
 uvicorn==0.55.0
 streamlit==1.68.0
 httpx==0.29.0
+ruff==0.17.6

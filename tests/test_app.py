@@ -144,4 +144,7 @@ def test_choosing_an_example_clears_the_draw(app: AppTest) -> None:
     app.button[0].click().run()
     app.selectbox[0].set_value(3).run()
     assert "drawn" not in app.session_state
-    assert app.text_input[1].value == json.loads(bundle("examples.json").read_text())[3]["txn"]["nameDest"]
+    assert (
+        app.text_input[1].value
+        == json.loads(bundle("examples.json").read_text())[3]["txn"]["nameDest"]
+    )

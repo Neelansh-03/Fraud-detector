@@ -72,7 +72,9 @@ def test_a_missing_field_is_an_error(root: str, txn: dict) -> None:
 def test_serving_does_not_import_training_tools() -> None:
     code = "import sys, src.predict; print({'mlflow', 'imblearn', 'matplotlib'} & set(sys.modules))"
     project = Path(__file__).resolve().parents[1]
-    done = subprocess.run([sys.executable, "-c", code], cwd=project, capture_output=True, text=True)
+    done = subprocess.run(
+        [sys.executable, "-c", code], cwd=project, capture_output=True, text=True, check=False
+    )
     assert done.stdout.strip() == "set()", done.stderr
 
 

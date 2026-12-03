@@ -21,6 +21,7 @@ from sklearn.preprocessing import StandardScaler
 from src import evaluate, explain, imbalance, registry, threshold
 from src.features import build_pipeline
 from src.load import load, read_config
+from src.log import get_logger
 from src.predict import INPUT_FIELDS, PlattCalibrated, decide
 from src.split import time_split
 
@@ -30,6 +31,7 @@ MODELS = {
     "lightgbm": LGBMClassifier,
 }
 RULE = "rule"
+logger = get_logger(__name__)
 
 
 @lru_cache(maxsize=1)
@@ -104,6 +106,13 @@ def run(cfg: dict[str, Any]) -> str:
         mlflow.log_figure(
             evaluate.pr_figure(val["isFraud"], scores, "Precision-recall, validation"),
             "precision_recall.png",
+        )
+        logger.info(
+            "run_finished",
+            run_id=active.info.run_id,
+            model=training["model"],
+            imbalance=training["imbalance"],
+            pr_auc=results["pr_auc"],
         )
         return active.info.run_id
 
@@ -197,7 +206,8 @@ def final(cfg: dict[str, Any]) -> str:
         mlflow.log_dict(cfg, "config.yaml")
         mlflow.log_dict(importance.to_dict(), "shap_importance.json")
         mlflow.log_figure(
-            evaluate.calibration_figure(y, {"raw": raw, "calibrated": scores}, 10), "calibration.png"
+            evaluate.calibration_figure(y, {"raw": raw, "calibrated": scores}, 10),
+            "calibration.png",
         )
         mlflow.log_figure(
             evaluate.pr_figure(y, scores, "Precision-recall, threshold part"), "pr.png"
@@ -209,6 +219,7 @@ def final(cfg: dict[str, Any]) -> str:
         }
         registry.save(run_id, model, cfg, metrics, saved, cfg["paths"]["artifacts"])
         registry.set_current(run_id, cfg["paths"]["artifacts"])
+    logger.info("final_saved", run_id=run_id, pr_auc=metrics["pr_auc"], cost=metrics["cost"])
     print("Global importance (mean absolute SHAP):")
     print(importance.round(4).to_string())
     return run_id
@@ -263,6 +274,7 @@ def export_demo(cfg: dict[str, Any]) -> Path:
     table.to_csv(folder / "cutoffs.csv", index=False)
     points = evaluate.pr_points(y, scores, settings["curve_points"])
     points.to_csv(folder / "pr_curve.csv", index=False)
+    logger.info("demo_exported", run_id=run.run_id, folder=str(folder), history=settings["history"])
     return folder
 
 

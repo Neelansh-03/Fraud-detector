@@ -11,9 +11,7 @@ from src.load import load, read_config
 def build(df: pd.DataFrame, cfg: dict[str, Any]) -> pd.DataFrame:
     """Keep every row of a seeded fraction of payees, in original order."""
     payees = df["nameDest"].drop_duplicates().sort_values()
-    chosen = payees.sample(
-        frac=cfg["sample"]["payee_fraction"], random_state=cfg["seed"]
-    )
+    chosen = payees.sample(frac=cfg["sample"]["payee_fraction"], random_state=cfg["seed"])
     return df[df["nameDest"].isin(chosen)].reset_index(drop=True)
 
 

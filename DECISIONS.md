@@ -340,3 +340,45 @@ Model load is about 1 s. Reasons compute the features a second time.
   Alternative: reboot by hand after every update. The check costs about 0.2 ms per score.
 - Tests: a replaced model file and a switched current run are both picked up; an unchanged file
   is not read again.
+
+## Phase 6: engineering
+
+### Lint: ruff
+- Choice: ruff 0.17.6, default rules plus the 100-character line limit (`ruff.toml`).
+  Alternative: flake8 with plugins (slower, several tools).
+- Found 7 issues with default rules and 17 lines over 100 characters; all fixed.
+  `ruff format` was applied once (97 lines in 14 files, layout only); all 170 tests still passed.
+- `notebooks/` is not linted: its saved outputs came from exactly that code.
+
+### Quality gate
+- The committed demo model scores all 375,594 pool rows in about 3 s; CI fails if PR-AUC is below
+  `quality.min_pr_auc` (0.25; real 0.2759) or if any score differs from the exported one.
+- PLAN.md asks for a small fixture dataset. The pool is 9.3 MB but already committed, and it tests
+  the model that is actually served. Training code is still checked on the made-up fixture
+  (`quality.min_fixture_pr_auc`, 0.5).
+
+### Structured logging: src/log.py
+- Choice: Python's own logging with a JSON formatter, one object per line on standard error.
+  Alternative: structlog or python-json-logger (another package for the same result).
+- Events: api_started, model_loaded (with seconds), one `request` line per request (id, method,
+  path, status, latency), request_failed with traceback, run_finished, final_saved, demo_exported.
+- Each response carries X-Request-ID (the caller's if it is safe, else a new one); the prediction
+  log records it. A crash returns {"errors": [...], "request_id": ...} with no internal detail.
+- Bug found: the handler used setStream(), which flushes the previous stream; after a test closed
+  that stream, logging failed. It now assigns the stream; a test covers it.
+
+### Docker
+- Choice: one image (`python:3.14-slim` + libgomp1 for LightGBM), serving packages only, non-root
+  user, demo model chosen with FRAUD_MODEL_ROOT=app/demo. docker-compose runs the API and the app
+  from it, on 127.0.0.1 only. Alternative: mount artifacts/ for the full model (not deployable).
+- Kept after asking why: Streamlit Cloud and Render can run plain Python, but Docker gives the same
+  environment everywhere, one-command start, portable hosting and a commonly asked-for skill.
+- Measured: build 1 min 40 s on first run, image 1.18 GB, build context 33 MB. Both containers
+  healthy; the blocked fraud scored 0.3747 and example 1 scored 0.0266%, as everywhere else.
+- fastapi and uvicorn joined app/requirements.txt, which is now the one serving package list.
+
+### CI: GitHub Actions
+- Job 1: Ubuntu, Python 3.14, pinned packages, ruff check, pytest (with the gate).
+  Job 2: build the image, start it and call /health once (a small addition to build-only).
+  Alternative: Jenkins or CircleCI (separate setup; Actions is free for public repos).
+- Before the first push, all tests passed in a fresh clone without data/ or artifacts/ (2 min 27 s).

@@ -63,9 +63,7 @@ def pick(
     block, review = n_at[:, None], n_at[None, :]
     reviewed = review - block
     cost = (
-        costs["false_block"] * normals_above[:, None]
-        + costs["review"] * reviewed
-        + missed[None, :]
+        costs["false_block"] * normals_above[:, None] + costs["review"] * reviewed + missed[None, :]
     )
     allowed_pair = (
         (reviewed >= 0)

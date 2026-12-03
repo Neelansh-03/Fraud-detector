@@ -17,7 +17,7 @@ from src.split import time_split
 
 def test_run_logs_metrics_params_and_files(train_cfg: dict) -> None:
     logged = mlflow.get_run(train.run(train_cfg))
-    assert logged.data.metrics["pr_auc"] > 0.5
+    assert logged.data.metrics["pr_auc"] >= train_cfg["quality"]["min_fixture_pr_auc"]
     assert logged.data.params["model"] == "lightgbm"
     assert len(logged.data.params["data_sha256"]) == 64
     files = {f.path for f in mlflow.MlflowClient().list_artifacts(logged.info.run_id)}
@@ -101,6 +101,7 @@ def test_model_saved_by_the_command_line_loads_here(train_cfg: dict, tmp_path: P
         env={**os.environ, "PYTHONPATH": str(project)},
         capture_output=True,
         text=True,
+        check=False,
     )
     assert done.returncode == 0, done.stderr[-2000:]
     root = train_cfg["paths"]["artifacts"]
@@ -127,7 +128,10 @@ def test_demo_bundle_scores_its_examples_like_the_full_model(
 
     table = pd.read_csv(folder / "cutoffs.csv")
     saved = registry.load(run_id, train_cfg["demo"]["root"])
-    row = table[(table["block"] == saved.thresholds["block"]) & (table["review"] == saved.thresholds["review"])]
+    row = table[
+        (table["block"] == saved.thresholds["block"])
+        & (table["review"] == saved.thresholds["review"])
+    ]
     assert row["cost"].item() == saved.metrics["cost"]
     assert (table["block"] >= table["review"]).all()
     curve = pd.read_csv(folder / "pr_curve.csv")

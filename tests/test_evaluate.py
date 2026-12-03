@@ -50,7 +50,9 @@ def test_bootstrap_range_surrounds_the_score_and_repeats() -> None:
 
 
 def test_comparison_table_is_best_first() -> None:
-    table = evaluate.comparison_table([{"model": "a", "pr_auc": 0.1}, {"model": "b", "pr_auc": 0.3}])
+    table = evaluate.comparison_table(
+        [{"model": "a", "pr_auc": 0.1}, {"model": "b", "pr_auc": 0.3}]
+    )
     assert table["model"].tolist() == ["b", "a"]
 
 
@@ -81,6 +83,8 @@ def test_calibration_metrics() -> None:
 def test_calibration_figure_has_one_line_per_model_and_a_reference() -> None:
     rng = np.random.default_rng(0)
     figure = evaluate.calibration_figure(
-        pd.Series(rng.integers(0, 2, 500)), {"raw": rng.random(500), "calibrated": rng.random(500)}, 5
+        pd.Series(rng.integers(0, 2, 500)),
+        {"raw": rng.random(500), "calibrated": rng.random(500)},
+        5,
     )
     assert len(figure.axes[0].lines) == 3

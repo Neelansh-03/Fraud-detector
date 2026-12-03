@@ -62,7 +62,12 @@ def search(cfg: dict[str, Any]) -> pd.DataFrame:
     rows = []
     for number, params in enumerate(trial_settings(cfg), start=1):
         scores = score_trial(params, prepared, cfg["seed"])
-        row = {"trial": number, "mean_pr_auc": float(np.mean(scores)), "fold_scores": scores, **params}
+        row = {
+            "trial": number,
+            "mean_pr_auc": float(np.mean(scores)),
+            "fold_scores": scores,
+            **params,
+        }
         with mlflow.start_run(run_name=f"tune-{number}"):
             mlflow.log_params({**params, "data": cfg["training"]["data"], "stage": "tuning"})
             mlflow.log_metric("mean_pr_auc", row["mean_pr_auc"])

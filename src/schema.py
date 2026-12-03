@@ -35,10 +35,7 @@ _CHECKS: dict[str, pa.Check] = {
 
 # strict: unexpected columns fail. coerce=False: wrong types fail, never repaired.
 TRANSACTIONS = pa.DataFrameSchema(
-    {
-        name: pa.Column(dtype, _CHECKS[name], nullable=False)
-        for name, dtype in COLUMN_TYPES.items()
-    },
+    {name: pa.Column(dtype, _CHECKS[name], nullable=False) for name, dtype in COLUMN_TYPES.items()},
     strict=True,
     coerce=False,
 )

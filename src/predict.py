@@ -12,6 +12,7 @@ import pandas as pd
 from sklearn.linear_model import LogisticRegression
 
 from src import explain, registry
+from src.log import get_logger
 
 # What is known before the transaction happens. Nothing else is read.
 INPUT_FIELDS = ["step", "type", "amount", "nameOrig", "oldbalanceOrg", "nameDest"]
@@ -37,9 +38,17 @@ class PlattCalibrated:
         return self.curve_.predict_proba(self._log_odds(self.base.predict_proba(X)[:, 1]))
 
 
+logger = get_logger(__name__)
+
+
 @lru_cache(maxsize=2)
 def _load(root: str | None, run_id: str, stamp: tuple[int, int]) -> registry.SavedRun:
-    return registry.load(run_id, root)
+    started = time.perf_counter()
+    run = registry.load(run_id, root)
+    # Logged only on a real read: at start-up, or when the model file changed.
+    seconds = round(time.perf_counter() - started, 2)
+    logger.info("model_loaded", run_id=run_id, root=root, seconds=seconds)
+    return run
 
 
 def bundle_version(root: str | None) -> tuple[str, int, int]:

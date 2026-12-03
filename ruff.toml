@@ -1,0 +1,5 @@
+line-length = 100
+extend-exclude = ["notebooks"]  # exploration records: editing would leave outputs out of step
+
+[lint]
+extend-select = ["E501"]  # the line limit is not in the default rules

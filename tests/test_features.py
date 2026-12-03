@@ -45,7 +45,9 @@ def test_hour_of_day() -> None:
 
 
 def test_share_of_balance_sent() -> None:
-    share = share_of_balance_sent(pd.Series([50.0, 50.0, 300.0]), pd.Series([200.0, 0.0, 200.0]), 0.0)
+    share = share_of_balance_sent(
+        pd.Series([50.0, 50.0, 300.0]), pd.Series([200.0, 0.0, 200.0]), 0.0
+    )
     assert share.tolist() == [0.25, 0.0, 1.5]
 
 
@@ -104,7 +106,9 @@ def test_zero_balance_row_is_handled(busy: pd.DataFrame, feature_cfg: dict) -> N
 
 
 @pytest.mark.parametrize(("cap", "expected"), [(1.0, 1.0), (None, 5.0)])
-def test_share_cap(busy: pd.DataFrame, feature_cfg: dict, cap: float | None, expected: float) -> None:
+def test_share_cap(
+    busy: pd.DataFrame, feature_cfg: dict, cap: float | None, expected: float
+) -> None:
     busy["amount"], busy["oldbalanceOrg"] = 500.0, 100.0
     feature_cfg["features"]["share_cap"] = cap
     out = build_pipeline(feature_cfg).fit_transform(busy)
@@ -121,9 +125,7 @@ def test_future_rows_do_not_change_earlier_features(busy: pd.DataFrame, feature_
 def test_after_the_fact_columns_do_not_change_honest_features(
     busy: pd.DataFrame, feature_cfg: dict
 ) -> None:
-    changed = busy.assign(
-        newbalanceOrig=999.0, newbalanceDest=999.0, isFraud=1, isFlaggedFraud=1
-    )
+    changed = busy.assign(newbalanceOrig=999.0, newbalanceDest=999.0, isFraud=1, isFlaggedFraud=1)
     pipeline = build_pipeline(feature_cfg)
     pd.testing.assert_frame_equal(pipeline.fit_transform(busy), pipeline.fit_transform(changed))
 

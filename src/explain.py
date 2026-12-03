@@ -51,9 +51,7 @@ def contributions(
 
 def group(shap: pd.DataFrame, merge: dict[str, str]) -> pd.DataFrame:
     """Add up columns that belong together: the one-hot types, and merged names."""
-    names = {
-        c: "type" if c.startswith(TYPE_PREFIX) else merge.get(c, c) for c in shap.columns
-    }
+    names = {c: "type" if c.startswith(TYPE_PREFIX) else merge.get(c, c) for c in shap.columns}
     return shap.T.groupby(names, sort=False).sum().T
 
 

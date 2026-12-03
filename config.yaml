@@ -101,6 +101,7 @@ explain:
     payee_new_senders: "payee got money from {value:.0f} new senders in the last day"
 
 serving:
+  model_root: null  # folder of saved runs; null means paths.artifacts. FRAUD_MODEL_ROOT overrides it
   log_path: logs/predictions.jsonl
   max_batch: 100
   max_step: 100000  # rejects nonsense; the data ends at 743
@@ -113,3 +114,10 @@ demo:  # the small committed bundle used by the Streamlit app
   examples_per_group: 4  # per mix of fraud or normal and decision
   cutoffs: 40  # cut-off values offered by the slider
   curve_points: 300
+
+logging:
+  level: INFO  # DEBUG, INFO, WARNING or ERROR; lines are JSON on standard error
+
+quality:  # the checks CI runs on every push
+  min_pr_auc: 0.25  # committed demo model, scored on all pool rows (real: 0.276)
+  min_fixture_pr_auc: 0.5  # training on the small made-up fixture data

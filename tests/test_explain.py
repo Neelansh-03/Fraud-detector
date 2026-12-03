@@ -16,12 +16,16 @@ def fitted(train_cfg: dict) -> tuple:
 
 
 def test_top_reasons_are_strongest_first_and_worded() -> None:
-    found = explain.top_reasons({"a": 0.2, "b": 0.9, "c": 0.1, "d": -5.0}, {"a": 0.98, "b": 40.4, "c": 1, "d": 2}, 2, TEXTS)
+    found = explain.top_reasons(
+        {"a": 0.2, "b": 0.9, "c": 0.1, "d": -5.0}, {"a": 0.98, "b": 40.4, "c": 1, "d": 2}, 2, TEXTS
+    )
     assert found == [("b", "raises", "b is 40"), ("a", "raises", "a is 98%")]
 
 
 def test_top_reasons_leave_out_features_that_do_not_raise_the_score() -> None:
-    found = explain.top_reasons({"a": 0.5, "b": 0.0, "c": -0.3}, {"a": 0.5, "b": 1, "c": 1}, 3, TEXTS)
+    found = explain.top_reasons(
+        {"a": 0.5, "b": 0.0, "c": -0.3}, {"a": 0.5, "b": 1, "c": 1}, 3, TEXTS
+    )
     assert [reason[0] for reason in found] == ["a"]
 
 

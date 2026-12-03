@@ -316,3 +316,16 @@ Model load is about 1 s. Reasons compute the features a second time.
   37.4659% (block) with the same reasons as locally; the report shows 59.5% caught, 1,706 reviewed,
   cost 36.4 million, as in the validation results.
 - Only CLAUDE.md, PLAN.md and LEARNING.md stay private: removed from the public history and ignored locally.
+
+### Bigger demo bundle and random draws
+- Choice: keep history for every payee in steps 361-384 (322,451 payees) and ship all 375,594 of
+  those rows (`pool.parquet`) so visitors can draw any real transaction: Any, Fraud only or Flagged only.
+- Alternatives: the 2 MB bundle with 20 payees (most typed or drawn payees looked new), more
+  hand-picked examples (still curated), or every payee up to step 384 (85 MB, too heavy).
+- Evidence: model file 23.3 MB, pool 9.3 MB; 200 random pool rows score exactly as exported.
+  The running app used about 455 MB on this laptop; the free host allows 690 MB at least.
+  `demo.history: examples` restores the small bundle if memory runs out.
+- Fraud only and Flagged only overstate fraud (0.07% of rows); the page says so.
+- The example box was confusing (it is a search over examples, not a field). It is now labelled
+  optional, with a line saying to edit the fields to score your own transaction.
+- Each re-export adds about 33 MB to git history, so export only when the model changes.

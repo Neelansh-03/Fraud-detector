@@ -4,6 +4,7 @@ import argparse
 import copy
 import hashlib
 import json
+import shutil
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -214,11 +215,15 @@ def final(cfg: dict[str, Any]) -> str:
 
 
 def export_demo(cfg: dict[str, Any]) -> Path:
-    """Write the small bundle the app uses: same model, history of the example payees only.
+    """Write the bundle the app uses: the same model with less payee history.
 
-    Examples come from the validation steps that picked the thresholds. Test rows stay unused.
+    demo.history "examples" keeps the example payees only; "threshold_rows" keeps every payee in
+    the validation steps that picked the thresholds, and writes those rows for random draws.
+    Test rows stay unused.
     """
     settings, artifacts = cfg["demo"], cfg["paths"]["artifacts"]
+    if settings["history"] not in ("examples", "threshold_rows"):
+        raise ValueError(f"Unknown demo history: {settings['history']}")
     run = registry.load(registry.current(artifacts), artifacts)
     train, val, _ = time_split(_load_once(data_path(run.cfg)), run.cfg)
     late = (val["step"] > run.cfg["calibration"]["end"]).to_numpy()
@@ -234,9 +239,11 @@ def export_demo(cfg: dict[str, Any]) -> Path:
     )
     model = copy.deepcopy(run.model)
     history = pd.concat([train, val])
-    model.base.named_steps["features"].fit(history[history["nameDest"].isin(examples["nameDest"])])
+    kept = examples if settings["history"] == "examples" else chosen
+    model.base.named_steps["features"].fit(history[history["nameDest"].isin(kept["nameDest"])])
 
     root = settings["root"]
+    shutil.rmtree(Path(root) / run.run_id, ignore_errors=True)  # an earlier export of this run
     folder = registry.save(run.run_id, model, run.cfg, run.metrics, run.thresholds, root)
     registry.set_current(run.run_id, root)
     records = [
@@ -244,6 +251,9 @@ def export_demo(cfg: dict[str, Any]) -> Path:
         for _, row in examples.iterrows()
     ]
     (folder / "examples.json").write_text(json.dumps(records, indent=2), encoding="utf-8")
+    if settings["history"] == "threshold_rows":
+        pool = chosen[INPUT_FIELDS + ["isFraud"]].assign(score=scores, decision=decisions)
+        pool.to_parquet(folder / settings["pool_file"], index=False, compression="zstd")
     y, amounts, types = chosen["isFraud"], chosen["amount"], chosen["type"]
     cutoffs = np.union1d(
         threshold.candidates(scores, settings["cutoffs"]),

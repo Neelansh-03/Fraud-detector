@@ -108,6 +108,8 @@ serving:
 
 demo:  # the small committed bundle used by the Streamlit app
   root: app/demo
+  history: threshold_rows  # payees kept: threshold_rows (every payee in steps 361-384) or examples
+  pool_file: pool.parquet  # every threshold row, for random draws; written with threshold_rows only
   examples_per_group: 4  # per mix of fraud or normal and decision
   cutoffs: 40  # cut-off values offered by the slider
   curve_points: 300

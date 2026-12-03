@@ -133,3 +133,28 @@ def test_demo_bundle_scores_its_examples_like_the_full_model(
     assert (table["block"] >= table["review"]).all()
     curve = pd.read_csv(folder / "pr_curve.csv")
     assert curve["recall"].between(0, 1).all() and len(curve) <= 20
+
+    pool = pd.read_parquet(folder / train_cfg["demo"]["pool_file"])
+    assert pool["step"].between(71, 80).all()  # threshold rows only, never test or live
+    for txn in pool.sample(min(len(pool), 50), random_state=0).to_dict("records"):
+        assert predict.predict(txn, train_cfg["demo"]["root"])["score"] == txn["score"]
+
+
+def test_demo_export_can_keep_only_example_payees(train_cfg: dict, tmp_path: Path) -> None:
+    train_cfg["paths"]["artifacts"] = str(tmp_path / "models")
+    train_cfg["calibration"] = {"method": "platt", "end": 70}
+    train_cfg["demo"].update(root=str(tmp_path / "demo"), history="examples", cutoffs=5)
+    train.final(train_cfg)
+    folder = train.export_demo(train_cfg)
+    assert not (folder / train_cfg["demo"]["pool_file"]).exists()
+    train_cfg["demo"]["history"] = "typo"
+    with pytest.raises(ValueError, match="Unknown demo history"):
+        train.export_demo(train_cfg)
+
+
+def test_exporting_again_replaces_the_bundle(train_cfg: dict, tmp_path: Path) -> None:
+    train_cfg["paths"]["artifacts"] = str(tmp_path / "models")
+    train_cfg["calibration"] = {"method": "platt", "end": 70}
+    train_cfg["demo"].update(root=str(tmp_path / "demo"), cutoffs=5)
+    train.final(train_cfg)
+    assert train.export_demo(train_cfg) == train.export_demo(train_cfg)

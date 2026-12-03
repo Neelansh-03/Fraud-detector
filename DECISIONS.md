@@ -546,3 +546,29 @@ Model load is about 1 s. Reasons compute the features a second time.
 - MODEL_CARD.md: model, intended use (not for real decisions), data, features, test metrics,
   monitoring results, known weaknesses (artefacts, review capacity, history gap, few signals,
   example costs, label delay), ethical considerations.
+
+## Phase 9: project guide
+
+### docs/PROJECT_GUIDE.md and .docx (private)
+- Kept on Neel's machine only, as a personal study guide: docs/ is excluded from git like
+  CLAUDE.md, PLAN.md and LEARNING.md. Alternative: publish it in the repository.
+- Choice: one Markdown guide in ten parts (problem, end to end, concepts, tools, results,
+  decisions, limitations, interview practice, check your understanding, glossary), exported to
+  Word. Alternative: a Word document written by hand (no diff in git, two copies drift apart).
+- Every number was checked against DECISIONS.md, the saved metrics.json, thresholds.json and
+  test_metrics.json; numbers not found literally were only section numbers and roundings.
+- The deferred explain-backs (`threshold.pick`, `explain.top_reasons`,
+  `FeatureBuilder.add_history`) are Part 9, as questions with written answers.
+
+### Export: python-docx, not pandoc
+- python-docx, installed into .venv only for the export (not in requirements.txt: nothing that
+  runs the app or API needs it). The converter script stays outside the repo.
+- Alternative: pandoc (better Markdown support, but a separate program to install). The guide
+  uses only headings, paragraphs, lists, tables, one image and inline code, which a short script
+  handles. Checked by opening the result in Word and reading it as PDF: 16 tables, the diagram,
+  no leftover Markdown.
+
+### Diagram: a PNG drawn with matplotlib
+- docs/architecture.png, three lanes (training, serving, monitoring).
+- Alternative: Mermaid, as in the README. GitHub draws Mermaid, but Word does not, so the guide
+  needs an image. Matplotlib was already a dependency.

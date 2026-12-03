@@ -7,8 +7,9 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from src import api, monitor, registry, train
+from src import api, evaluate, monitor, registry, train
 from src.load import load
+from src.predict import builder_of
 
 
 @pytest.fixture
@@ -23,16 +24,23 @@ def setup(train_cfg: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> d
     log_path = tmp_path / "logs" / "p.jsonl"
     monkeypatch.setattr(api, "MODEL_ROOT", root)
     monkeypatch.setitem(api.SETTINGS, "log_path", str(log_path))
+    monkeypatch.setitem(api.SETTINGS, "history_path", str(tmp_path / "logs" / "history.jsonl"))
     data = load(train_cfg["paths"]["sample"])
     return {"cfg": train_cfg, "run": registry.load(run_id, root), "data": data, "log": log_path}
 
 
 def replayed(setup: dict) -> pd.DataFrame:
-    cfg = setup["cfg"]
+    """Seed the settled payments before the live period, then replay it, as main() does."""
+    cfg, model = setup["cfg"], setup["run"].model
     rows = monitor.live_rows(cfg, setup["data"])
+    before = monitor.settled_before(cfg, setup["data"], model, int(rows["step"].min()))
     with TestClient(api.app) as client:
-        assert monitor.replay(rows, client, cfg["monitor"]["request_prefix"]) == len(rows)
+        assert monitor.send_history(before, client, BATCH) == len(before)
+        assert monitor.replay(rows, client, cfg["monitor"]["request_prefix"], BATCH) == len(rows)
     return rows
+
+
+BATCH = 7  # small, so batches split inside a step
 
 
 def test_psi_worked_example() -> None:
@@ -94,11 +102,13 @@ def test_live_window_may_not_reach_the_test_set(setup: dict) -> None:
         monitor.live_rows(setup["cfg"], setup["data"])
 
 
-def test_scoring_step_by_step_equals_the_service(setup: dict) -> None:
+def test_rebuilt_scores_equal_the_service_with_settled_history(setup: dict) -> None:
     rows = replayed(setup)
     logged = monitor.read_log(setup["log"], setup["cfg"]["monitor"]["request_prefix"])
     assert list(logged.index) == list(rows.index)
-    served = monitor.served_scores(setup["run"].model, rows)
+    model = setup["run"].model
+    before = monitor.settled_before(setup["cfg"], setup["data"], model, 91)
+    served = monitor.served_scores(model, before, rows)
     np.testing.assert_allclose(logged["score"].to_numpy(), served, rtol=1e-12)
 
 
@@ -157,7 +167,7 @@ def test_a_rejected_row_stops_the_replay(setup: dict) -> None:
     rows = monitor.live_rows(setup["cfg"], setup["data"]).head(2).copy()
     rows.loc[rows.index[1], "amount"] = -1.0
     with TestClient(api.app) as client, pytest.raises(RuntimeError, match="422"):
-        monitor.replay(rows, client, "live-")
+        monitor.replay(rows, client, "live-", BATCH)
 
 
 def test_reference_follows_a_retrained_runs_own_windows(setup: dict) -> None:
@@ -174,3 +184,28 @@ def test_reference_of_a_final_run_uses_the_split(setup: dict) -> None:
     assert found["train"]["step"].max() <= 60
     assert found["tuned"]["step"].between(61, 80).all()
     assert found["calibration_end"] == 70
+
+
+def test_settled_history_skips_the_test_set_and_known_steps(setup: dict) -> None:
+    before = monitor.settled_before(setup["cfg"], setup["data"], setup["run"].model, 91)
+    assert before["step"].between(61, 80).all()  # model history ends at 60; test is 81-90
+    assert len(before) == setup["data"]["step"].between(61, 80).sum()
+
+
+def test_settled_rows_are_removed_after_use(setup: dict) -> None:
+    model = setup["run"].model
+    before = monitor.settled_before(setup["cfg"], setup["data"], model, 91)
+    rows = monitor.live_rows(setup["cfg"], setup["data"])
+    frozen = evaluate.fraud_scores(model, rows)
+    with monitor.settled(model, before):
+        assert not np.array_equal(evaluate.fraud_scores(model, rows), frozen)
+    np.testing.assert_array_equal(evaluate.fraud_scores(model, rows), frozen)
+    assert not hasattr(builder_of(model), "added_")
+
+
+def test_history_changes_the_scores_of_later_steps(setup: dict) -> None:
+    """Without settled history the payee counts stop at the model's training data."""
+    rows = replayed(setup)
+    logged = monitor.read_log(setup["log"], setup["cfg"]["monitor"]["request_prefix"])
+    frozen = monitor.served_scores(setup["run"].model, setup["data"].iloc[:0], rows)
+    assert not np.allclose(logged["score"].to_numpy(), frozen)

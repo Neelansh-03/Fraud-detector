@@ -431,7 +431,7 @@ Model load is about 1 s. Reasons compute the features a second time.
   validator (colour-blind separation passes; orange is below 3:1 contrast, so every chart has a
   table view).
 
-### First drift report (run 23e3d612, live steps 409-720)
+### First drift report, frozen history (run 23e3d612, live steps 409-720)
 - Stable: type 0.009, amount 0.004, share of balance 0.015, sender balance zero 0.012, empties
   sender 0.003, payee received count 0.056, score 0.034.
 - Alert: payee_new_senders 3.287. Every live row has 0 (training: 58% zero). Two causes:
@@ -446,7 +446,7 @@ Model load is about 1 s. Reasons compute the features a second time.
 - Daily PR-AUC 0.31-0.75, higher on days with more fraud (PR-AUC rises with the base rate);
   share of frauds flagged 38%-66%.
 
-### Retrain comparison (dry run, candidate b4fdaa7a)
+### Retrain comparison, frozen history (dry run, candidate b4fdaa7a)
 - Candidate: fitted on steps 1-384 and 409-600 (full data), calibrated on 601-624, thresholds on
   625-648; both models judged on 649-720 (80,838 rows, 776 frauds), as served, own thresholds.
   Training took 80 s.
@@ -463,8 +463,43 @@ Model load is about 1 s. Reasons compute the features a second time.
 - The promotion rule did its job: a better-ranking model that would cost more under its own
   thresholds was not put live.
 
+### Settled payee history while serving (approved contract change)
+- Choice: a separate feed of payments that really happened. POST /history (up to max_batch rows,
+  checked like /score) calls predict.remember(), which adds them to the served model's payee
+  history (FeatureBuilder.add_history) and appends them to serving.history_path
+  (logs/history.jsonl), read back when the model loads, so restarts and reloads keep them.
+  Alternative: remember every scored transaction. Rejected: blocked payments never happened,
+  test calls would count, and anyone could fake history to make a mule payee look established.
+  Banks feed this from the payment ledger (a feature store).
+- Scoring never changes history. Rows the model already learned from and rows sent twice are
+  skipped; the strictly-earlier rule still decides what each row sees. One lock serialises adds.
+- The Streamlit app never sets a history path, so the public demo stays read-only.
+- Monitor: before the replay it reports steps 337-384 as settled (77,280 sample rows); test steps
+  385-408 stay unread, so counts just after them are slightly low. During the replay each step's
+  rows are scored first and reported after. The report rebuilds features with the same history;
+  a test shows they give the logged scores exactly. A context manager adds history to a model
+  only temporarily, so no model file is saved with it.
+- Retrain: both models get their own history plus every settled payment before the comparison
+  window, except test steps.
+
+### Drift report with settled history (run 23e3d612, live steps 409-720)
+- PSI before -> after: payee_new_senders 3.287 -> 2.152 (still alert: real drift, live traffic
+  is thinner), payee_received_count 0.056 -> 0.008, score 0.034 -> 0.020; others unchanged.
+- Daily PR-AUC rose on every day (day 17: 0.547 -> 0.600, day 22: 0.308 -> 0.345).
+- 33.2% of live scores changed and 97 decisions: 96 reviews became allows (all normal rows) and
+  one reviewed fraud became a block. The frauds flagged are the same, so recall per day is too.
+
+### Retrain comparison with settled history (dry run, candidate dc3bd4ce)
+- PR-AUC: current 0.543 (0.511-0.576), candidate 0.548 (0.512-0.583); gap 0.004, below
+  min_gain 0.01. Cost: 125.5M against 692.8M; frauds flagged 58.1% against 17.1%. Not promoted.
+- Most of the candidate's earlier lead (0.545 against 0.503) was its newer history, not a better
+  model: given the same settled payments, the current model ranks almost as well.
+- Still open: the review-capacity problem (thresholds picked at 0.08% fraud flag 1.56% of rows at
+  1% fraud), which this change does not touch.
+
 ### Commands
 - `python -m uvicorn src.api:app --port 8000 --no-access-log`: run the API locally for the replay
   (module:object to serve, the port, and no plain-text access lines next to our JSON ones).
 - `python -m src.monitor --demo` (also `--limit N`, `--skip-replay`): replay, report, copy to app.
 - `python -m src.retrain --dry-run --demo` (also `--data sample|full`): compare without promoting.
+- `POST /history`: report settled payments; answers how many were new.

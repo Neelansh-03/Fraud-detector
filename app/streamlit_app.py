@@ -296,6 +296,13 @@ def monitoring_page() -> None:
         f"the API and compared with what the model learned from ({report['reference']['features']}"
         "). PSI below 0.1 is stable, 0.1 to 0.25 is worth watching, 0.25 or more is a real shift."
     )
+    if "history" in report:
+        history = report["history"]
+        st.caption(
+            f"Payee history: the model's own up to step {history['model_history_ends']}, then "
+            "every settled payment reported to the API, except test steps "
+            f"{history['missing_steps'][0]} to {history['missing_steps'][1]}, which stay unread."
+        )
     live_rate = report["live_frauds"] / report["live_rows"]
     columns = st.columns(4)
     columns[0].metric("Live transactions", f"{report['live_rows']:,}")

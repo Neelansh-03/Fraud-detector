@@ -2,8 +2,8 @@
 the same unseen rows, and promote it only if it is better by the rule in config.yaml.
 
 Both models are scored as the service would score them (monitor.served_scores): each with its own
-stored payee history and its own thresholds. The test set (steps after split.val_end up to
-split.test_end) is never read by either.
+payee history plus the payments settled after it, and with its own thresholds. The test set
+(steps after split.val_end up to split.test_end) is never read by either.
 
 Use: python -m src.retrain [--dry-run] [--data sample|full]
 """
@@ -20,7 +20,7 @@ import pandas as pd
 from src import evaluate, registry, train
 from src.load import read_config
 from src.log import get_logger
-from src.monitor import served_scores
+from src.monitor import served_scores, settled_before
 from src.split import in_ranges, touches_test
 
 logger = get_logger(__name__)
@@ -90,13 +90,16 @@ def run(cfg: dict[str, Any], promote: bool = True) -> dict[str, Any]:
     current = registry.load(registry.current(artifacts), artifacts)
     fitted = train.fit_and_pick(candidate_cfg, fit_rows, tuned, settings["calibrate"][1])
     y = compare["isFraud"]
+    first = settings["compare"][0]
+
+    def scores(model: Any) -> Any:
+        # As served: the model's own history plus every settled payment before the comparison,
+        # except the test steps, which stay unread.
+        return served_scores(model, settled_before(cfg, data, model, first), compare)
+
     results = {
-        "current": judge(
-            y, served_scores(current.model, compare), compare, current.thresholds, cfg
-        ),
-        "candidate": judge(
-            y, served_scores(fitted.model, compare), compare, fitted.thresholds, cfg
-        ),
+        "current": judge(y, scores(current.model), compare, current.thresholds, cfg),
+        "candidate": judge(y, scores(fitted.model), compare, fitted.thresholds, cfg),
     }
     won = better(results["current"], results["candidate"], settings["min_gain"])
 

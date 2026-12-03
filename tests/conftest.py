@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from src import predict
 from src.load import read_config
 from src.schema import COLUMN_TYPES
 
@@ -72,3 +73,9 @@ def train_cfg(tmp_path: Path) -> dict:
         "experiment": "test",
     }
     return cfg
+
+
+@pytest.fixture(autouse=True)
+def no_history_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The API's start-up sets predict.HISTORY_PATH; put it back after every test."""
+    monkeypatch.setattr(predict, "HISTORY_PATH", None)

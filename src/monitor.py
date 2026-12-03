@@ -8,8 +8,11 @@ Use: python -m src.monitor [--limit N] [--skip-replay] [--demo]
 """
 
 import argparse
+import copy
 import json
 import shutil
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -21,10 +24,11 @@ from sklearn.metrics import average_precision_score
 from src import evaluate, registry
 from src.load import load, read_config
 from src.log import get_logger
-from src.predict import INPUT_FIELDS, decide
+from src.predict import INPUT_FIELDS, builder_of, decide
 from src.split import in_ranges
 
 REQUEST_ID_HEADER = "X-Request-ID"
+ADDED = ("added_", "added_keys_")  # what add_history stores in a feature builder
 KEPT = ["score", "decision", "model_version", "latency_ms"]  # log fields the report reads
 logger = get_logger(__name__)
 
@@ -79,18 +83,38 @@ def as_request(row: pd.Series) -> dict[str, Any]:
     }
 
 
-def replay(rows: pd.DataFrame, client: httpx.Client, prefix: str, every: int = 1000) -> int:
-    """Send rows to /score in order; return how many were scored. Stops at the first failure."""
-    for done, (number, row) in enumerate(rows.iterrows(), start=1):
-        answer = client.post(
-            "/score", json=as_request(row), headers={REQUEST_ID_HEADER: f"{prefix}{number}"}
-        )
+def send_history(rows: pd.DataFrame, client: httpx.Client, batch: int) -> int:
+    """Report rows as settled payments (POST /history); return how many the API had not seen."""
+    added = 0
+    for start in range(0, len(rows), batch):
+        part = [as_request(row) for _, row in rows.iloc[start : start + batch].iterrows()]
+        answer = client.post("/history", json=part)
         if answer.status_code != 200:
-            raise RuntimeError(f"Row {number} failed with {answer.status_code}: {answer.text}")
-        if done % every == 0:
-            logger.info("replay_progress", sent=done, of=len(rows))
-    logger.info("replay_finished", sent=len(rows))
-    return len(rows)
+            raise RuntimeError(f"History failed with {answer.status_code}: {answer.text}")
+        added += answer.json()["added"]
+    return added
+
+
+def replay(
+    rows: pd.DataFrame, client: httpx.Client, prefix: str, batch: int, every: int = 1000
+) -> int:
+    """Step by step: score each row (POST /score), then report the step's rows as settled, as
+    a payment system would. Rows of one step never see each other, so the order inside a step
+    does not matter. Returns how many were scored; stops at the first failure."""
+    done = 0
+    for _, group in rows.groupby("step", sort=True):
+        for number, row in group.iterrows():
+            answer = client.post(
+                "/score", json=as_request(row), headers={REQUEST_ID_HEADER: f"{prefix}{number}"}
+            )
+            if answer.status_code != 200:
+                raise RuntimeError(f"Row {number} failed with {answer.status_code}: {answer.text}")
+            done += 1
+            if done % every == 0:
+                logger.info("replay_progress", sent=done, of=len(rows))
+        send_history(group, client, batch)
+    logger.info("replay_finished", sent=done)
+    return done
 
 
 def read_log(path: str | Path, prefix: str) -> pd.DataFrame:
@@ -110,28 +134,45 @@ def read_log(path: str | Path, prefix: str) -> pd.DataFrame:
 # ---------- features and scores as served ----------
 
 
-def _builder(model: Any) -> Any:
-    """The feature builder inside a saved model (calibrated or not)."""
-    base = getattr(model, "base", model)
-    return base.named_steps["features"].named_steps["features"]
+def settled_before(
+    cfg: dict[str, Any], data: pd.DataFrame, model: Any, first_step: int
+) -> pd.DataFrame:
+    """Payments the ledger would have reported before first_step: everything after the model's
+    own history. Test steps are left out, because the test set stays unread."""
+    step, split = data["step"], cfg["split"]
+    test = step.between(split["val_end"] + 1, split["test_end"])
+    return data[(step > builder_of(model).history_end_) & (step < first_step) & ~test]
 
 
-def _by_step(rows: pd.DataFrame, work: Any) -> list:
-    return [work(group) for _, group in rows.groupby("step", sort=True)]
+@contextmanager
+def settled(model: Any, rows: pd.DataFrame) -> Iterator[Any]:
+    """The model with rows added to its payee history, only inside the with block, so a model
+    file is never saved with them."""
+    builder = builder_of(model)
+    before = {name: copy.deepcopy(getattr(builder, name, None)) for name in ADDED}
+    builder.add_history(rows)
+    try:
+        yield model
+    finally:
+        for name, value in before.items():
+            if value is None:
+                builder.__dict__.pop(name, None)
+            else:
+                setattr(builder, name, value)
 
 
-def served_features(model: Any, rows: pd.DataFrame) -> pd.DataFrame:
-    """Features exactly as the service built them: each step on its own, so payee history is
-    only what the model stored. One request sees no other live row, and rows of one step never
-    see each other, so this equals scoring row by row."""
-    builder = _builder(model)
-    return pd.concat(_by_step(rows, builder.transform)).loc[rows.index]
+def served_features(model: Any, settled_rows: pd.DataFrame, rows: pd.DataFrame) -> pd.DataFrame:
+    """Features as the service built them: history is the model's own plus settled_rows, and
+    each live row sees the live rows of earlier steps (reported after scoring). rows must be one
+    continuous period starting where settled_rows end."""
+    with settled(model, settled_rows):
+        return builder_of(model).transform(rows)
 
 
-def served_scores(model: Any, rows: pd.DataFrame) -> np.ndarray:
-    """Scores exactly as the service gives them (see served_features), in the order of rows."""
-    parts = _by_step(rows, lambda g: pd.Series(evaluate.fraud_scores(model, g), index=g.index))
-    return pd.concat(parts).loc[rows.index].to_numpy()
+def served_scores(model: Any, settled_rows: pd.DataFrame, rows: pd.DataFrame) -> np.ndarray:
+    """Scores as the service gives them (see served_features), in the order of rows."""
+    with settled(model, settled_rows):
+        return evaluate.fraud_scores(model, rows)
 
 
 # ---------- drift ----------
@@ -248,10 +289,12 @@ def build_report(
 
     found = reference_rows(run.cfg, data)
     train, tuned = found["train"], found["tuned"]
-    reference_features = _builder(run.model).transform(train)
+    reference_features = builder_of(run.model).transform(train)
     late = (tuned["step"] > found["calibration_end"]).to_numpy()
     reference_scores = evaluate.fraud_scores(run.model, tuned)[late]
-    live_features = served_features(run.model, live)
+    first = int(live["step"].min())
+    before = settled_before(cfg, data, run.model, first)
+    live_features = served_features(run.model, before, live.sort_values("step", kind="stable"))
 
     features = drift_table(reference_features, live_features, settings)
     score = drift_table(pd.DataFrame({"score": reference_scores}), live[["score"]], settings)[
@@ -279,6 +322,11 @@ def build_report(
             "rows": len(train),
             "fraud_rate": float(train["isFraud"].mean()),
         },
+        "history": {
+            "model_history_ends": builder_of(run.model).history_end_,
+            "settled_before_live": len(before),
+            "missing_steps": [cfg["split"]["val_end"] + 1, cfg["split"]["test_end"]],
+        },
         "latency_ms_p50": float(logged["latency_ms"].quantile(0.5)),
         "latency_ms_p95": float(logged["latency_ms"].quantile(0.95)),
         "features": features,
@@ -301,6 +349,14 @@ def markdown(report: dict[str, Any]) -> str:
             f"{report['live_rows']:,} rows, {report['live_frauds']:,} frauds. "
             f"Reference: {report['reference']['features']} "
             f"(fraud rate {report['reference']['fraud_rate']:.3%})."
+        ),
+        "",
+        (
+            f"Payee history: the model's own up to step {report['history']['model_history_ends']}"
+            f", then {report['history']['settled_before_live']:,} settled payments before the live"
+            " period and each live step after it is scored. Test steps"
+            f" {report['history']['missing_steps'][0]}-{report['history']['missing_steps'][1]}"
+            " stay unread, so payee counts just after them are slightly low."
         ),
         "",
         f"Retraining recommended: **{'yes' if report['retrain_recommended'] else 'no'}**"
@@ -344,10 +400,17 @@ def main() -> None:
     if not options.skip_replay:
         rows = live_rows(cfg, data)
         rows = rows.head(options.limit) if options.limit else rows
+        batch = cfg["serving"]["max_batch"]
         with httpx.Client(
             base_url=settings["api_url"], timeout=settings["timeout_seconds"]
         ) as client:
-            replay(rows, client, settings["request_prefix"])
+            served = registry.load(
+                client.get("/health").json()["model_version"], cfg["paths"]["artifacts"]
+            )
+            first = int(rows["step"].min())
+            seeded = send_history(settled_before(cfg, data, served.model, first), client, batch)
+            logger.info("history_seeded", rows=seeded, before_step=first)
+            replay(rows, client, settings["request_prefix"], batch)
     logged = read_log(cfg["serving"]["log_path"], settings["request_prefix"])
     artifacts = cfg["paths"]["artifacts"]
     run = registry.load(logged["model_version"].iloc[-1], artifacts)

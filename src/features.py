@@ -140,15 +140,54 @@ class FeatureBuilder(TransformerMixin, BaseEstimator):
             )
         return features
 
+    @property
+    def history_end_(self) -> int:
+        """The last step of the fitted history."""
+        if not hasattr(self, "_history_end"):
+            self._history_end = int(self.history_["step"].max()) if len(self.history_) else 0
+        return self._history_end
+
+    def add_history(self, rows: pd.DataFrame) -> int:
+        """Remember transactions that happened after the fitted data; return how many were new.
+
+        For serving: the payment ledger reports settled payments, so later payee counts include
+        them. Rows at or before history_end_ are already known and are skipped, and so is a row
+        sent twice (same step, sender, payee and amount). The strictly-earlier rule in the
+        counting functions still decides what each later row may see.
+        """
+        if not hasattr(self, "added_"):
+            self.added_: dict[str, list[tuple[int, str]]] = {}  # payee -> (step, sender)
+            self.added_keys_: set[tuple[int, str, str, float]] = set()
+        new = 0
+        for step, sender, payee, amount in rows[
+            ["step", "nameOrig", "nameDest", "amount"]
+        ].itertuples(index=False):
+            key = (int(step), str(sender), str(payee), float(amount))
+            if key[0] <= self.history_end_ or key in self.added_keys_:
+                continue
+            self.added_keys_.add(key)
+            self.added_.setdefault(key[2], []).append((key[0], key[1]))
+            new += 1
+        return new
+
     def _stored_rows(self, payees: np.ndarray) -> pd.DataFrame:
-        """The stored rows of these payees only, without reading the rest."""
+        """The stored rows of these payees only, without reading the rest, plus added ones."""
         found = self.payees_.get_indexer(payees)
         found = found[found >= 0]
         starts = self.payee_start_[found]
         sizes = self.payee_start_[found + 1] - starts
         # 0, 1, 2, ... shifted so that each payee's run begins at its own start
         shift = np.repeat(starts - (np.cumsum(sizes) - sizes), sizes)
-        return self.history_.iloc[np.arange(sizes.sum()) + shift]
+        stored = self.history_.iloc[np.arange(sizes.sum()) + shift]
+        added = [
+            (step, sender, payee)
+            for payee in payees
+            for step, sender in getattr(self, "added_", {}).get(payee, ())
+        ]
+        if not added:
+            return stored
+        extra = pd.DataFrame(added, columns=HISTORY_COLUMNS).astype(stored.dtypes.to_dict())
+        return pd.concat([stored, extra], ignore_index=True)
 
     def _payee_features(self, X: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
         # Stored rows from before this period, plus this period itself. The

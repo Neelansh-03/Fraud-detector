@@ -17,9 +17,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from src import predict as serving
 from src.load import read_config
 from src.log import get_logger
-from src.predict import current_run, predict
+from src.predict import current_run, predict, remember
 from src.schema import ID_PATTERN, TRANSACTION_TYPES
 
 SETTINGS = read_config()["serving"]
@@ -66,6 +67,7 @@ class Result(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    serving.HISTORY_PATH = SETTINGS["history_path"]  # the app never sets it, so it stays stateless
     run = current_run(MODEL_ROOT)  # load at start-up, so a missing model fails here, not later
     logger.info("api_started", model_version=run.run_id, model_root=MODEL_ROOT)
     yield
@@ -141,6 +143,15 @@ def score_batch(
 ) -> list[Result]:
     """Each transaction is scored on its own, exactly as /score would."""
     return [Result(**_score(txn, request)) for txn in txns]
+
+
+@app.post("/history")
+def history(
+    txns: Annotated[list[Transaction], Field(min_length=1, max_length=SETTINGS["max_batch"])],
+) -> dict[str, int]:
+    """Settled payments from the payment ledger. Later scores count them in payee history;
+    scoring itself never adds history, so blocked or test requests cannot change it."""
+    return {"added": remember([txn.model_dump() for txn in txns], MODEL_ROOT)}
 
 
 @app.get("/health")

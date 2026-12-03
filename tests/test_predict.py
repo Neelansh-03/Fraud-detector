@@ -1,6 +1,7 @@
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import joblib
@@ -102,3 +103,62 @@ def test_switching_the_current_run_is_noticed(root: str, txn: dict) -> None:
     registry.set_current("second", root)
     found = predict.predict(txn, root)
     assert found["model_version"] == "second" and found["decision"] == "allow"
+
+
+# ---- settled payments ----
+
+
+def payee_count(root: str, txn: dict) -> int:
+    builder = predict.builder_of(predict.current_run(root).model)
+    row = pd.DataFrame([{name: txn[name] for name in predict.INPUT_FIELDS}])
+    return int(builder.transform(row)["payee_received_count"].iloc[0])
+
+
+def settled_payment(txn: dict, sender: str) -> dict:
+    return {**txn, "step": txn["step"] - 1, "nameOrig": sender}
+
+
+def test_scoring_never_adds_history(root: str, txn: dict) -> None:
+    before = payee_count(root, txn)
+    predict.predict(txn, root)
+    predict.predict(settled_payment(txn, "C70001"), root)
+    assert payee_count(root, txn) == before
+
+
+def test_remembered_payments_count_for_later_steps_once(root: str, txn: dict) -> None:
+    before = payee_count(root, txn)
+    payment = settled_payment(txn, "C70002")
+    assert predict.remember([payment], root) == 1
+    assert predict.remember([payment], root) == 0
+    assert payee_count(root, txn) == before + 1
+
+
+def test_history_file_survives_a_restart(
+    root: str, txn: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "history.jsonl"
+    monkeypatch.setattr(predict, "HISTORY_PATH", str(path))
+    before = payee_count(root, txn)
+    predict.remember([settled_payment(txn, "C70003")], root)
+    assert len(path.read_text().splitlines()) == 1
+    predict._load.cache_clear()  # what a restart or a new model file does
+    assert payee_count(root, txn) == before + 1
+
+
+def test_no_file_is_written_without_a_history_path(root: str, txn: dict, tmp_path: Path) -> None:
+    predict.remember([settled_payment(txn, "C70004")], root)
+    assert not list(tmp_path.rglob("*.jsonl"))
+
+
+def test_parallel_payments_are_all_kept(
+    root: str, txn: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "history.jsonl"
+    monkeypatch.setattr(predict, "HISTORY_PATH", str(path))
+    before = payee_count(root, txn)
+    batches = [[settled_payment(txn, f"C8{t}{i:03d}") for i in range(25)] for t in range(8)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        added = sum(pool.map(lambda batch: predict.remember(batch, root), batches))
+    assert added == 200
+    assert len(path.read_text().splitlines()) == 200
+    assert payee_count(root, txn) == before + 200

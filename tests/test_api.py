@@ -25,6 +25,7 @@ def client(train_cfg: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     train.final(train_cfg)
     monkeypatch.setattr(api, "MODEL_ROOT", root)
     monkeypatch.setitem(api.SETTINGS, "log_path", str(tmp_path / "logs" / "p.jsonl"))
+    monkeypatch.setitem(api.SETTINGS, "history_path", str(tmp_path / "logs" / "history.jsonl"))
     with TestClient(api.app) as client:
         yield client
 
@@ -189,3 +190,29 @@ def test_the_model_folder_can_come_from_the_environment(monkeypatch: pytest.Monk
     assert api.model_root() == api.SETTINGS["model_root"]
     monkeypatch.setenv(api.MODEL_ROOT_VARIABLE, "app/demo")
     assert api.model_root() == "app/demo"
+
+
+def test_history_adds_settled_payments_once(client: TestClient) -> None:
+    payment = {**GOOD, "step": 85, "nameOrig": "C55501"}
+    assert client.post("/history", json=[payment]).json() == {"added": 1}
+    assert client.post("/history", json=[payment]).json() == {"added": 0}
+    builder = predict.builder_of(predict.current_run(api.MODEL_ROOT).model)
+    assert "C55501" in {sender for _, sender in builder.added_[GOOD["nameDest"]]}
+
+
+def test_history_checks_every_row(client: TestClient) -> None:
+    answer = client.post("/history", json=[GOOD, {**GOOD, "amount": -1.0}])
+    assert answer.status_code == 422
+    assert answer.json()["errors"][0]["field"] == "1.amount"
+
+
+def test_scoring_through_the_api_adds_no_history(client: TestClient) -> None:
+    client.post("/score", json=GOOD)
+    builder = predict.builder_of(predict.current_run(api.MODEL_ROOT).model)
+    assert not getattr(builder, "added_", {})
+
+
+def test_the_api_keeps_settled_payments_in_its_file(client: TestClient) -> None:
+    client.post("/history", json=[{**GOOD, "step": 86, "nameOrig": "C55502"}])
+    lines = Path(api.SETTINGS["history_path"]).read_text().splitlines()
+    assert json.loads(lines[-1])["nameOrig"] == "C55502"

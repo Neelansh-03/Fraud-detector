@@ -3,6 +3,7 @@ import pandas as pd
 import pytest
 
 from src.features import (
+    FeatureBuilder,
     build_pipeline,
     hour_of_day,
     payee_new_senders,
@@ -185,3 +186,55 @@ def test_unknown_feature_set_raises(busy: pd.DataFrame, feature_cfg: dict) -> No
     feature_cfg["features"]["set"] = "typo"
     with pytest.raises(ValueError, match="Unknown feature set"):
         build_pipeline(feature_cfg).fit(busy)
+
+
+# ---- history added while serving ----
+
+
+def fitted_builder(rows: pd.DataFrame, feature_cfg: dict) -> FeatureBuilder:
+    return build_pipeline(feature_cfg).fit(rows).named_steps["features"]
+
+
+def test_added_history_gives_the_training_features_row_by_row(
+    busy: pd.DataFrame, feature_cfg: dict
+) -> None:
+    early, late = busy[busy["step"] <= 30], busy[busy["step"] > 30]
+    builder = fitted_builder(early, feature_cfg)
+    full = fitted_builder(busy, feature_cfg).transform(busy).loc[late.index]
+    assert builder.add_history(late) == len(late)
+    one_at_a_time = pd.concat([builder.transform(late.loc[[i]]) for i in late.index])
+    pd.testing.assert_frame_equal(one_at_a_time, full)
+
+
+def test_a_payment_never_counts_itself_or_its_own_step(
+    busy: pd.DataFrame, feature_cfg: dict
+) -> None:
+    builder = fitted_builder(busy[busy["step"] <= 30], feature_cfg)
+    row = busy.tail(1).assign(step=70, nameDest="C999", nameOrig="C5000")
+    before = builder.transform(row)
+    builder.add_history(row.assign(nameOrig="C5001"))  # same step, another sender
+    pd.testing.assert_frame_equal(builder.transform(row), before)
+    later = row.assign(step=71)
+    assert builder.transform(later)["payee_received_count"].iloc[0] == 1
+    assert builder.transform(later)["payee_new_senders"].iloc[0] == 1
+
+
+def test_known_and_repeated_rows_are_added_once(busy: pd.DataFrame, feature_cfg: dict) -> None:
+    early, late = busy[busy["step"] <= 30], busy[busy["step"] > 30]
+    builder = fitted_builder(early, feature_cfg)
+    assert builder.history_end_ == early["step"].max()
+    assert builder.add_history(early) == 0  # already learned from
+    assert builder.add_history(late) == len(late)
+    assert builder.add_history(late) == 0  # sent twice
+
+
+def test_added_rows_change_only_their_payees(busy: pd.DataFrame, feature_cfg: dict) -> None:
+    builder = fitted_builder(busy[busy["step"] <= 30], feature_cfg)
+    probe = busy.tail(2).assign(step=90, nameDest=["C90", "C91"])
+    before = builder.transform(probe)
+    builder.add_history(busy.tail(1).assign(step=80, nameDest="C90", nameOrig="C7000"))
+    after = builder.transform(probe)
+    assert after["payee_received_count"].tolist() == [
+        before["payee_received_count"].iloc[0] + 1,
+        before["payee_received_count"].iloc[1],
+    ]

@@ -103,6 +103,7 @@ explain:
 serving:
   model_root: null  # folder of saved runs; null means paths.artifacts. FRAUD_MODEL_ROOT overrides it
   log_path: logs/predictions.jsonl
+  history_path: logs/history.jsonl  # settled payments sent to POST /history; null keeps none
   max_batch: 100
   max_step: 100000  # rejects nonsense; the data ends at 743
   max_id_length: 20

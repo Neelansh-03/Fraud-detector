@@ -307,3 +307,12 @@ Model load is about 1 s. Reasons compute the features a second time.
   score 0.0979 with many normal rows, so one cut-off takes all of them.
 - Not done yet: deployment. It needs a GitHub repository and a Streamlit sign-in.
 - TestClient warns that httpx is deprecated in favour of httpx2. Tests still pass; left as planned.
+
+### Deployed: Streamlit Community Cloud
+- Live demo: https://fraud-detector-bq8fthtrc3tasqbjxt2hhs.streamlit.app/
+- Alternatives: Render free tier (512 MB, sleeps after 15 idle minutes), Hugging Face Spaces
+  (needs a paid plan for app Spaces), or the laptop only (no link to share).
+- Checked online: all three pages load; example 1 scores 0.0266% (allow) and example 16 scores
+  37.4659% (block) with the same reasons as locally; the report shows 59.5% caught, 1,706 reviewed,
+  cost 36.4 million, as in the validation results.
+- Only CLAUDE.md, PLAN.md and LEARNING.md stay private: removed from the public history and ignored locally.

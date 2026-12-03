@@ -134,8 +134,7 @@ def score_page() -> None:
         sender = left.text_input("Sender id", start["nameOrig"], key=f"sender{key}")
         payee = right.text_input("Payee id", start["nameDest"], key=f"payee{key}")
         pressed = st.form_submit_button("Score")
-    known = "seen in those steps" if pool() is not None else "in an example"
-    st.caption(f"A payee that is not {known} has no history here, so it counts as new.")
+    st.caption("A payee with no earlier payments in this demo has no history here, so it counts as new.")
     if not pressed:
         return
 

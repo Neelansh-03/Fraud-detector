@@ -104,11 +104,7 @@ def score_page() -> None:
         on_change=use_example,
     )
     if pool() is not None:
-        run_cfg = current_run(ROOT).cfg
-        steps = f"steps {run_cfg['calibration']['end'] + 1} to {run_cfg['split']['val_end']}"
-        st.radio(
-            f"Or draw a real transaction from {steps}", list(DRAWS), horizontal=True, key="draw_kind"
-        )
+        st.radio("Or try a random transaction", list(DRAWS), horizontal=True, key="draw_kind")
         st.button("Random transaction", on_click=draw)
         st.caption(
             f"Only {pool()['isFraud'].mean():.2%} of these transactions are fraud, "
@@ -245,7 +241,7 @@ PAGES = {
     "Monitoring": monitoring_page,
 }
 
-st.set_page_config(page_title="Fraud detection demo")
-st.title("UPI-style fraud detection demo")
+st.set_page_config(page_title="UPI fraud detector")
+st.title("UPI fraud detector")
 st.caption(CAVEAT)
 PAGES[st.sidebar.radio("Page", list(PAGES))]()

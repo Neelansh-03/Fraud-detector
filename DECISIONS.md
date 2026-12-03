@@ -503,3 +503,40 @@ Model load is about 1 s. Reasons compute the features a second time.
 - `python -m src.monitor --demo` (also `--limit N`, `--skip-replay`): replay, report, copy to app.
 - `python -m src.retrain --dry-run --demo` (also `--data sample|full`): compare without promoting.
 - `POST /history`: report settled payments; answers how many were new.
+
+## Phase 8: ship
+
+### Test set, scored once
+- Choice: `python -m src.train --test` scores the current run (23e3d612) on steps 385-408 with its
+  saved model and thresholds. Validation and test steps are scored as one block so payee history
+  has no gap, as when validating; only test rows are judged. It writes
+  artifacts/<run>/test_metrics.json and refuses if that file exists, so the test set cannot be
+  looked at twice. Alternative: re-score every compared model on test (turns test into a second
+  validation set; the model comparison stays on validation).
+- Results (425,766 rows, 320 frauds, base rate 0.075%): PR-AUC 0.359 (95% range 0.308-0.414),
+  recall at 90% precision 0.25; 67 blocked, all fraud; 1,999 reviewed (125 fraud, 1,874 normal);
+  60% of frauds flagged (TRANSFER 76%, CASH_OUT 44%); cost 61.3M against 636.9M allowing
+  everything; the rule caught 1 fraud (cost 632.0M). Calibration: 260 expected, 320 real.
+  predict() latency 12.7 ms p50, 16.2 ms p95 over 1,000 test rows.
+- Test PR-AUC (0.359) is above validation (0.276), but the ranges are wide with 320 frauds; it is
+  not evidence of a better model. Blocked rows were again all fraud (see the large-amount note).
+
+### API host: Render free plan
+- Choice: Render free web service from the Dockerfile, described in render.yaml.
+  Checked 2026-12-03: 512 MB RAM, 0.1 CPU, sleeps after 15 idle minutes (about a minute to wake),
+  750 free hours a month (render.com/docs/free). The container used 276 MB.
+- Alternative: Hugging Face Spaces (2 vCPU, 16 GB), rejected: Docker Spaces now need a paid PRO
+  account for personal users (huggingface.co/docs/hub/en/spaces-overview).
+- The Dockerfile now reads PORT (Render sets it), default 8000; checked with PORT=9000 in Docker.
+
+### Public API is read-only
+- FRAUD_HISTORY_PATH set but empty switches history off: POST /history answers 403. Otherwise
+  anyone could post fake settled payments and make a mule payee look established.
+  Locally and in docker-compose history stays on.
+
+### README and model card
+- README: problem, live links, test results, validation comparison, architecture diagram
+  (Mermaid, drawn by GitHub), how to run, API, deployment, layout, limitations.
+- MODEL_CARD.md: model, intended use (not for real decisions), data, features, test metrics,
+  monitoring results, known weaknesses (artefacts, review capacity, history gap, few signals,
+  example costs, label delay), ethical considerations.

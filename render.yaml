@@ -1,0 +1,13 @@
+# Render blueprint: the public, read-only API on the free plan.
+# Render builds the Dockerfile, sets PORT, and checks /health before sending traffic.
+services:
+  - type: web
+    name: upi-fraud-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: FRAUD_HISTORY_PATH
+        value: ""  # empty: POST /history answers 403, so nobody can fake payee history

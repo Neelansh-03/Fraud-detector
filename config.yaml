@@ -145,3 +145,7 @@ retrain:  # train on newer data, compare with the current model, promote only if
   compare: [649, 720]  # same rows for both models, unseen by both
   min_gain: 0.01  # PR-AUC the candidate must add; its cost must not be higher either
   demo_file: retrain.json  # copy of the comparison in the bundle of the model judged
+
+final_test:  # phase 8: the current run on the test steps, exactly once
+  file: test_metrics.json  # inside artifacts/<run_id>/; its existence blocks a second run
+  latency_rows: 1000  # test rows sent through predict() one by one to time it

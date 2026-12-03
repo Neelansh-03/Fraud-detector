@@ -28,4 +28,6 @@ USER fraud
 
 EXPOSE 8000 8501
 # uvicorn's own access lines are switched off: the API logs each request as JSON itself.
-CMD ["uvicorn", "src.api:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+# Hosts such as Render say which port to use in PORT; 8000 otherwise. The shell form is needed
+# to read it, and exec makes uvicorn the main process, so stop signals reach it.
+CMD ["sh", "-c", "exec uvicorn src.api:app --host 0.0.0.0 --port ${PORT:-8000} --no-access-log"]

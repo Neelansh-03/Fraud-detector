@@ -216,3 +216,20 @@ def test_the_api_keeps_settled_payments_in_its_file(client: TestClient) -> None:
     client.post("/history", json=[{**GOOD, "step": 86, "nameOrig": "C55502"}])
     lines = Path(api.SETTINGS["history_path"]).read_text().splitlines()
     assert json.loads(lines[-1])["nameOrig"] == "C55502"
+
+
+def test_history_can_be_switched_off_for_a_public_server(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(api.HISTORY_VARIABLE, "")
+    answer = client.post("/history", json=[GOOD])
+    assert answer.status_code == 403
+    assert api.history_path() is None
+    assert client.post("/score", json=GOOD).status_code == 200
+
+
+def test_the_history_file_can_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(api.HISTORY_VARIABLE, raising=False)
+    assert api.history_path() == api.SETTINGS["history_path"] and api.history_enabled()
+    monkeypatch.setenv(api.HISTORY_VARIABLE, "elsewhere/h.jsonl")
+    assert api.history_path() == "elsewhere/h.jsonl" and api.history_enabled()

@@ -161,3 +161,20 @@ def test_exporting_again_replaces_the_bundle(train_cfg: dict, tmp_path: Path) ->
     train_cfg["demo"].update(root=str(tmp_path / "demo"), cutoffs=5)
     train.final(train_cfg)
     assert train.export_demo(train_cfg) == train.export_demo(train_cfg)
+
+
+def test_test_set_is_scored_once_on_test_steps_only(train_cfg: dict, tmp_path: Path) -> None:
+    train_cfg["paths"]["artifacts"] = str(tmp_path / "models")
+    train_cfg["calibration"] = {"method": "platt", "end": 70}
+    train_cfg["final_test"]["latency_rows"] = 5
+    run_id = train.final(train_cfg)
+    found = train.final_test(train_cfg)
+    assert found["first_step"] >= 81 and found["last_step"] <= 90
+    data = load(train_cfg["paths"]["sample"])
+    assert found["rows"] == data["step"].between(81, 90).sum()
+    assert 0 <= found["pr_auc_low"] <= found["pr_auc"] <= found["pr_auc_high"] <= 1
+    assert {"cost", "rule_cost", "flag_recall", "latency_ms_p95"} <= set(found)
+    saved = tmp_path / "models" / run_id / train_cfg["final_test"]["file"]
+    assert json.loads(saved.read_text())["rows"] == found["rows"]
+    with pytest.raises(FileExistsError, match="already scored once"):
+        train.final_test(train_cfg)

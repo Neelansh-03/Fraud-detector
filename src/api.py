@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -25,6 +25,7 @@ from src.schema import ID_PATTERN, TRANSACTION_TYPES
 
 SETTINGS = read_config()["serving"]
 MODEL_ROOT_VARIABLE = "FRAUD_MODEL_ROOT"  # lets a container choose the model folder
+HISTORY_VARIABLE = "FRAUD_HISTORY_PATH"  # set but empty: history off (a public, read-only API)
 REQUEST_ID_HEADER = "X-Request-ID"
 SAFE_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")  # anything else is replaced, not logged
 _log_lock = threading.Lock()  # requests run in threads; lines must not mix
@@ -37,6 +38,18 @@ def model_root() -> str | None:
 
 
 MODEL_ROOT = model_root()
+
+
+def history_path() -> str | None:
+    """The environment variable if set (empty means off), else serving.history_path."""
+    if HISTORY_VARIABLE in os.environ:
+        return os.environ[HISTORY_VARIABLE] or None
+    return SETTINGS["history_path"]
+
+
+def history_enabled() -> bool:
+    return HISTORY_VARIABLE not in os.environ or bool(os.environ[HISTORY_VARIABLE])
+
 
 AccountId = Annotated[str, Field(pattern=ID_PATTERN, max_length=SETTINGS["max_id_length"])]
 Money = Annotated[float, Field(ge=0, allow_inf_nan=False)]
@@ -67,7 +80,7 @@ class Result(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    serving.HISTORY_PATH = SETTINGS["history_path"]  # the app never sets it, so it stays stateless
+    serving.HISTORY_PATH = history_path()  # the app never sets it, so it stays stateless
     run = current_run(MODEL_ROOT)  # load at start-up, so a missing model fails here, not later
     logger.info("api_started", model_version=run.run_id, model_root=MODEL_ROOT)
     yield
@@ -150,7 +163,10 @@ def history(
     txns: Annotated[list[Transaction], Field(min_length=1, max_length=SETTINGS["max_batch"])],
 ) -> dict[str, int]:
     """Settled payments from the payment ledger. Later scores count them in payee history;
-    scoring itself never adds history, so blocked or test requests cannot change it."""
+    scoring itself never adds history, so blocked or test requests cannot change it.
+    Off on the public API, where anyone could send fake payments."""
+    if not history_enabled():
+        raise HTTPException(status_code=403, detail="history is disabled on this server")
     return {"added": remember([txn.model_dump() for txn in txns], MODEL_ROOT)}
 
 

@@ -23,7 +23,7 @@ from src import evaluate, explain, imbalance, registry, threshold
 from src.features import build_pipeline
 from src.load import load, read_config
 from src.log import get_logger
-from src.predict import INPUT_FIELDS, PlattCalibrated, decide
+from src.predict import INPUT_FIELDS, PlattCalibrated, decide, predict
 from src.split import time_split
 
 MODELS = {
@@ -321,16 +321,71 @@ def export_demo(cfg: dict[str, Any]) -> Path:
     return folder
 
 
+def final_test(cfg: dict[str, Any]) -> dict[str, float]:
+    """Score the current run on the test steps once, with its saved model and thresholds.
+
+    Nothing is fitted or tuned here. Validation and test steps are scored as one block, so payee
+    history has no gap (as when validating), and only test rows are judged. A second call
+    refuses: looking at the test set again and changing anything would make it a validation set.
+    """
+    artifacts, settings = cfg["paths"]["artifacts"], cfg["final_test"]
+    run = registry.load(registry.current(artifacts), artifacts)
+    if run.cfg.get("windows"):
+        raise ValueError(f"Run {run.run_id} was retrained; its windows differ from the split")
+    target = Path(artifacts) / run.run_id / settings["file"]
+    if target.exists():
+        raise FileExistsError(f"The test set was already scored once: {target}")
+
+    _, val, test = time_split(_load_once(data_path(run.cfg)), run.cfg)
+    block = pd.concat([val, test])
+    scores = evaluate.fraud_scores(run.model, block)[(block["step"] > val["step"].max()).to_numpy()]
+    y, amounts, types = test["isFraud"], test["amount"], test["type"]
+    rule = evaluate.fraud_scores(evaluate.RuleBaseline(), test)
+    rule_found = evaluate.decision_metrics(
+        y, rule, amounts, types, {"block": 0.5, "review": 0.5}, cfg["costs"]
+    )
+    metrics = {
+        "rows": len(test),
+        "first_step": int(test["step"].min()),
+        "last_step": int(test["step"].max()),
+        **evaluate.metrics(y, scores, types),
+        **evaluate.decision_metrics(y, scores, amounts, types, run.thresholds, cfg["costs"]),
+        **evaluate.calibration_metrics(y, scores),
+        **{f"rule_{name}": value for name, value in rule_found.items()},
+    }
+    metrics["pr_auc_low"], metrics["pr_auc_high"] = evaluate.bootstrap_range(
+        y, scores, cfg["evaluation"]["bootstrap_rounds"], cfg["seed"]
+    )
+    timed = test.sample(min(len(test), settings["latency_rows"]), random_state=cfg["seed"])
+    latency = [
+        predict(row, artifacts)["latency_ms"] for row in timed[INPUT_FIELDS].to_dict("records")
+    ]
+    metrics["latency_ms_p50"], metrics["latency_ms_p95"] = (
+        float(np.percentile(latency, 50)),
+        float(np.percentile(latency, 95)),
+    )
+
+    target.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    start_mlflow(cfg)
+    with mlflow.start_run(run_id=run.run_id):
+        mlflow.log_metrics({f"test_{k}": float(v) for k, v in metrics.items()})
+    logger.info("test_scored", run_id=run.run_id, pr_auc=metrics["pr_auc"], cost=metrics["cost"])
+    return metrics
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--final", action="store_true", help="fit and save the final model")
     parser.add_argument("--data", choices=["sample", "full"], help="override training.data")
     parser.add_argument("--demo", action="store_true", help="export the current run for the app")
+    parser.add_argument("--test", action="store_true", help="score the test set once (phase 8)")
     options = parser.parse_args()
     settings = read_config()
     if options.data:
         settings["training"]["data"] = options.data
-    if options.demo:
+    if options.test:
+        print(json.dumps(final_test(settings), indent=2))
+    elif options.demo:
         print("wrote", export_demo(settings))
     elif options.final:
         print("run_id", final(settings))

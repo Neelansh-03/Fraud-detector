@@ -10,7 +10,9 @@ Built as the scoring core of a bank's fraud system, and operated like production
 
 - **Live app:** https://fraud-detector-bq8fthtrc3tasqbjxt2hhs.streamlit.app/
   (score a transaction, model report, monitoring)
-- **Live API:** see [Deployment](#deployment)
+- **Live API:** https://upi-fraud-api-i4tq.onrender.com (interactive docs at
+  [/docs](https://upi-fraud-api-i4tq.onrender.com/docs); the free plan sleeps when idle, so the
+  first call can take about a minute)
 - **Model card:** [MODEL_CARD.md](MODEL_CARD.md) · **Every decision and its evidence:**
   [DECISIONS.md](DECISIONS.md)
 
@@ -156,7 +158,8 @@ Only fields known before the payment are accepted; any other field is rejected w
 - **App:** Streamlit Community Cloud, from this repository, using the committed demo bundle.
 - **API:** Render free plan, from the `Dockerfile` (blueprint in `render.yaml`). Public and
   read-only: `POST /history` is switched off. The free plan sleeps after 15 idle minutes, so the
-  first call can take about a minute.
+  first call can take about a minute. On its 0.1 CPU an allowed payment scores in about 13 ms and
+  a flagged one, with its three reasons, in about 230-315 ms.
 - **CI:** GitHub Actions runs ruff, all tests and a Docker build with a health check on every push.
 
 ## Project layout

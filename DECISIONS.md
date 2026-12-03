@@ -528,6 +528,12 @@ Model load is about 1 s. Reasons compute the features a second time.
 - Alternative: Hugging Face Spaces (2 vCPU, 16 GB), rejected: Docker Spaces now need a paid PRO
   account for personal users (huggingface.co/docs/hub/en/spaces-overview).
 - The Dockerfile now reads PORT (Render sets it), default 8000; checked with PORT=9000 in Docker.
+- Deployed: https://upi-fraud-api-i4tq.onrender.com (blueprint applied by Neel). Checked online:
+  /health answers with run 23e3d612; /docs loads; a CASH_OUT of 181 that empties the balance
+  scores 0.02812004225177553 (review), exactly as locally, with the same three reasons; a bad
+  type and a negative amount get 422 naming both fields; POST /history answers 403.
+- Latency on 0.1 CPU: allowed payments 13 ms (up to 85 ms), flagged ones with SHAP reasons
+  232-315 ms; the first flagged call after start-up took 1,320 ms.
 
 ### Public API is read-only
 - FRAUD_HISTORY_PATH set but empty switches history off: POST /history answers 403. Otherwise

@@ -382,3 +382,89 @@ Model load is about 1 s. Reasons compute the features a second time.
   Job 2: build the image, start it and call /health once (a small addition to build-only).
   Alternative: Jenkins or CircleCI (separate setup; Actions is free for public repos).
 - Before the first push, all tests passed in a fresh clone without data/ or artifacts/ (2 min 27 s).
+
+## Phase 7: operate
+
+### Live period
+- Steps 409-720. Day 30 (steps 721-743) is left out: 272 rows in the full data, every one fraud,
+  a simulator artefact (counted read-only before the plan). Test steps 385-408 stay unread.
+- Live traffic is the 10% sample's payees (37,758 rows, 346 frauds) instead of all 375k rows:
+  at 44 ms p50 per request (70 ms p95, full-history model) the full period would take hours.
+  The sample keeps every row of its payees, so their payee counts are exact.
+
+### Replay through the API, report from the log
+- Choice: monitor.py sends each row to POST /score with request id live-<row number>, then reads
+  the prediction log and joins labels by that id. Alternative: call predict() directly (faster,
+  but would not test the service, its validation or its log).
+- Features for the drift check are rebuilt one step at a time with the served model's builder.
+  A test shows this equals the logged scores exactly, so the report sees what the service saw.
+
+### Drift measure: PSI
+- Choice: population stability index per feature and for the score, 10 quantile bins of the
+  training values, duplicate cut points merged, one bin per value for categories and flags,
+  shares floored at 0.0001. Limits: 0.1 watch, 0.25 alert (the usual banking reading).
+- Alternatives: KS test (with tens of thousands of rows nearly every difference is
+  "significant"), Jensen-Shannon or Wasserstein distance (sound, less common in banking).
+- PSI sees inputs only. Labelled results per day are reported beside it; here labels exist at
+  once, in a bank they arrive weeks later.
+
+### Retraining: champion and challenger (src/retrain.py)
+- Choice: train a candidate on newer steps, judge both models on the same later rows that neither
+  learned from, each scored as the service scores it and with its own thresholds; promote only if
+  PR-AUC is at least retrain.min_gain (0.01) higher and total cost is not higher.
+  Alternative: retrain on a schedule and always replace (no proof the new model is better).
+- PLAN.md said "the same test window". Approved change: the comparison uses live steps 649-720,
+  because the test set stays untouched until phase 8. Windows are checked in code: none may share
+  a step with the test set, calibration follows the fit, thresholds follow calibration.
+- train.final and retrain share train.fit_and_pick (fit, calibrate, pick thresholds), so both
+  build models the same way. A retrained run records its windows in its config; the monitor uses
+  them as its reference, and the demo export refuses such a run (its split would give it rows it
+  learned from).
+- --dry-run compares without promoting; --demo copies the comparison into the app bundle.
+
+### Monitoring page
+- Reads monitoring.json and retrain.json from the committed bundle, so the live app needs no API.
+- Shows the PSI table (sorted, status as text, never colour alone), training and live shares per
+  bin for any chosen input, daily volume, fraud rate and share of frauds flagged as three charts
+  (one axis each, not a dual-axis chart), decision shares, and the retrain comparison.
+- Colours: the app's blue for live and orange #f47230 for training; checked with a palette
+  validator (colour-blind separation passes; orange is below 3:1 contrast, so every chart has a
+  table view).
+
+### First drift report (run 23e3d612, live steps 409-720)
+- Stable: type 0.009, amount 0.004, share of balance 0.015, sender balance zero 0.012, empties
+  sender 0.003, payee received count 0.056, score 0.034.
+- Alert: payee_new_senders 3.287. Every live row has 0 (training: 58% zero). Two causes:
+  - Real drift: live traffic is about ten times thinner. Even with complete history (checked on
+    steps 625-648 with the retrained model), only 0.6% of live rows are above 0 (training: 42%).
+  - Training-serving skew: the served model's payee history ends at its training data, so the
+    24-step window never holds a stored payment and the last 0.6% become 0 as well.
+  First guess, corrected by that check: "the skew alone causes it".
+- What PSI did not flag: fraud rate rose from 0.081% (training) to 0.92% live (0.33%-3.27% a
+  day). Inputs look the same, so the shift is in how many rows are fraud, which only labels show.
+  Blocks rose from 0.019% to 0.143% of rows, reviews from 0.51% to 1.23%.
+- Daily PR-AUC 0.31-0.75, higher on days with more fraud (PR-AUC rises with the base rate);
+  share of frauds flagged 38%-66%.
+
+### Retrain comparison (dry run, candidate b4fdaa7a)
+- Candidate: fitted on steps 1-384 and 409-600 (full data), calibrated on 601-624, thresholds on
+  625-648; both models judged on 649-720 (80,838 rows, 776 frauds), as served, own thresholds.
+  Training took 80 s.
+- PR-AUC: current 0.503 (95% range 0.470-0.540), candidate 0.545 (0.510-0.581).
+  Recall at 90% precision: 0.246 for both.
+- Cost: current 125.5M (9.1% of allowing everything), candidate 692.8M (50.3%). Frauds flagged:
+  58.1% against 17.1%. Rule (PR-AUC +0.01 and cost not higher): not met, not promoted.
+- Why: the current model's thresholds came from a period with 0.08% fraud, so live it flags 1.56%
+  of rows, three times the review capacity the costs assume (0.5% review, 0.1% block). The
+  candidate's thresholds were set at that capacity on high-fraud days (2-3%) and flag 0.16% on the
+  comparison days. The cost gap is about capacity and threshold fit, not ranking.
+- First guess, wrong: fresh history while tuning but frozen when served. Checked: the candidate's
+  threshold rows score identically both ways.
+- The promotion rule did its job: a better-ranking model that would cost more under its own
+  thresholds was not put live.
+
+### Commands
+- `python -m uvicorn src.api:app --port 8000 --no-access-log`: run the API locally for the replay
+  (module:object to serve, the port, and no plain-text access lines next to our JSON ones).
+- `python -m src.monitor --demo` (also `--limit N`, `--skip-replay`): replay, report, copy to app.
+- `python -m src.retrain --dry-run --demo` (also `--data sample|full`): compare without promoting.

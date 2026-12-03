@@ -21,6 +21,7 @@ from src.schema import ID_PATTERN, TRANSACTION_TYPES
 CFG = read_config()
 ROOT = CFG["demo"]["root"]
 LINE = "#2a78d6"
+REFERENCE_COLOR = "#f47230"  # training values beside live ones (LINE)
 CAVEAT = "Synthetic PaySim mobile-money data, not real UPI data."
 # How a random transaction may be drawn from the pool.
 DRAWS = {
@@ -241,9 +242,159 @@ def report_page() -> None:
         st.dataframe(same_block, hide_index=True)
 
 
+@st.cache_data
+def _json(name: str, version: tuple) -> dict[str, Any] | None:
+    path = bundle_file(name)
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def bundle_json(name: str) -> dict[str, Any] | None:
+    return _json(name, bundle_version(ROOT))
+
+
+def bar_chart(data: pd.DataFrame, x: alt.X, y: alt.Y, tooltip: list) -> None:
+    chart = (
+        alt.Chart(data).mark_bar(color=LINE, cornerRadiusEnd=4).encode(x=x, y=y, tooltip=tooltip)
+    )
+    st.altair_chart(chart.properties(height=220), width="stretch")
+
+
+def shares_chart(found: dict[str, Any]) -> None:
+    """Reference and live share in each bin of one input, side by side."""
+    shares = pd.DataFrame(
+        {
+            "bin": found["bins"] * 2,
+            "share": found["reference_share"] + found["live_share"],
+            "period": ["training"] * len(found["bins"]) + ["live"] * len(found["bins"]),
+        }
+    )
+    colors = alt.Scale(domain=["training", "live"], range=[REFERENCE_COLOR, LINE])
+    chart = (
+        alt.Chart(shares)
+        .mark_bar(cornerRadiusEnd=4)
+        .encode(
+            x=alt.X("bin:N", sort=found["bins"], title=None, axis=alt.Axis(labelAngle=-30)),
+            xOffset=alt.XOffset("period:N", sort=["training", "live"]),
+            y=alt.Y("share:Q", title="share of rows", axis=alt.Axis(format="%")),
+            color=alt.Color("period:N", scale=colors, title=None, legend=alt.Legend(orient="top")),
+            tooltip=["bin", "period", alt.Tooltip("share:Q", format=".2%")],
+        )
+    )
+    st.altair_chart(chart.properties(height=280), width="stretch")
+    with st.expander("Table"):
+        st.dataframe(shares.pivot(index="bin", columns="period", values="share").loc[found["bins"]])
+
+
 def monitoring_page() -> None:
     st.header("Monitoring")
-    st.info("The drift report is built in phase 7. There is nothing to show yet.")
+    report = bundle_json(CFG["monitor"]["demo_file"])
+    if report is None:
+        st.info("No drift report in this bundle yet. Run: python -m src.monitor --demo")
+        return
+    st.caption(
+        f"Live steps {report['live_steps'][0]} to {report['live_steps'][1]} were replayed through "
+        f"the API and compared with what the model learned from ({report['reference']['features']}"
+        "). PSI below 0.1 is stable, 0.1 to 0.25 is worth watching, 0.25 or more is a real shift."
+    )
+    live_rate = report["live_frauds"] / report["live_rows"]
+    columns = st.columns(4)
+    columns[0].metric("Live transactions", f"{report['live_rows']:,}")
+    columns[1].metric("Live fraud rate", f"{live_rate:.2%}")
+    columns[2].metric("Inputs in alert", len(report["alerts"]))
+    columns[3].metric("Retraining advised", "yes" if report["retrain_recommended"] else "no")
+    st.caption(f"Fraud rate in training: {report['reference']['fraud_rate']:.3%}.")
+
+    st.subheader("Drift by input")
+    inputs = {**report["features"], "score": report["score"]}
+    drift = pd.DataFrame(
+        [
+            {"input": name, "PSI": found["psi"], "status": found["status"]}
+            for name, found in inputs.items()
+        ]
+    ).sort_values("PSI", ascending=False)
+    st.dataframe(
+        drift, hide_index=True, column_config={"PSI": st.column_config.NumberColumn(format="%.3f")}
+    )
+    picked = st.selectbox("Compare training and live values of", list(drift["input"]))
+    shares_chart(inputs[picked])
+
+    st.subheader("Each live day")
+    days = pd.DataFrame(report["daily"])
+    st.caption(
+        "Labels are known at once here. In a bank they arrive weeks later, so this part lags."
+    )
+    day = alt.X("day:O", title="day", axis=alt.Axis(labelAngle=0))
+    left, middle, right = st.columns(3)
+    with left:
+        st.markdown("Transactions")
+        bar_chart(
+            days, day, alt.Y("rows:Q", title=None), ["day", alt.Tooltip("rows:Q", format=",")]
+        )
+    with middle:
+        st.markdown("Fraud rate")
+        bar_chart(
+            days,
+            day,
+            alt.Y("fraud_rate:Q", title=None, axis=alt.Axis(format="%")),
+            ["day", alt.Tooltip("fraud_rate:Q", format=".2%")],
+        )
+    with right:
+        st.markdown("Share of frauds flagged")
+        bar_chart(
+            days,
+            day,
+            alt.Y(
+                "flag_recall:Q",
+                title=None,
+                axis=alt.Axis(format="%"),
+                scale=alt.Scale(domain=[0, 1]),
+            ),
+            ["day", alt.Tooltip("flag_recall:Q", format=".1%")],
+        )
+    with st.expander("Table"):
+        st.dataframe(days, hide_index=True)
+
+    st.subheader("Decisions")
+    decisions = pd.DataFrame(report["decisions"]).T.rename_axis("decision").reset_index()
+    decisions = decisions.rename(columns={"reference": "threshold rows", "live": "live rows"})
+    st.caption(f"Share of rows per decision. Threshold rows: {report['reference']['scores']}.")
+    st.dataframe(
+        decisions,
+        hide_index=True,
+        column_config={
+            name: st.column_config.NumberColumn(format="percent")
+            for name in ("threshold rows", "live rows")
+        },
+    )
+
+    comparison = bundle_json(CFG["retrain"]["demo_file"])
+    if comparison is not None:
+        st.subheader("Retraining")
+        st.caption(
+            f"A candidate trained on newer steps was compared with this model on steps "
+            f"{comparison['compare_steps'][0]} to {comparison['compare_steps'][1]} "
+            f"({comparison['compare_rows']:,} rows, {comparison['compare_frauds']:,} frauds), "
+            f"each with its own thresholds. Rule: {comparison['rule']}."
+        )
+        table = pd.DataFrame(
+            {
+                who: {
+                    "PR-AUC": comparison[who]["pr_auc"],
+                    "share of frauds flagged": comparison[who].get("flag_recall"),
+                    "cost (millions)": comparison[who]["cost"] / 1e6,
+                }
+                for who in ("current", "candidate")
+            }
+        )
+        st.dataframe(table.round(4))
+        verdict = (
+            "better, promoted"
+            if comparison["promoted"]
+            else (
+                "better, not promoted (dry run)" if comparison["candidate_better"] else "not better"
+            )
+        )
+        st.markdown(f"Candidate: **{verdict}**")
 
 
 PAGES = {

@@ -87,9 +87,21 @@ def lowest_cutoff() -> float:
     return float(pd.read_csv(bundle("cutoffs.csv"))["review"].min())
 
 
-def test_monitoring_waits_for_phase_7(app: AppTest) -> None:
+def test_monitoring_shows_the_committed_drift_report(app: AppTest) -> None:
+    report = json.loads(bundle(read_config()["monitor"]["demo_file"]).read_text())
     open_page(app, "Monitoring")
-    assert "phase 7" in app.info[0].value
+    assert not app.exception
+    assert metrics(app)["Live transactions"] == f"{report['live_rows']:,}"
+    shown = app.dataframe[0].value
+    assert set(shown["input"]) == {*report["features"], "score"}
+    assert shown["PSI"].is_monotonic_decreasing
+
+
+def test_monitoring_compares_any_chosen_input(app: AppTest) -> None:
+    open_page(app, "Monitoring")
+    for name in app.selectbox[0].options:
+        app.selectbox[0].set_value(name).run()
+        assert not app.exception
 
 
 def test_app_pins_match_the_project_pins() -> None:

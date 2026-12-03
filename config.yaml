@@ -121,3 +121,26 @@ logging:
 quality:  # the checks CI runs on every push
   min_pr_auc: 0.25  # committed demo model, scored on all pool rows (real: 0.276)
   min_fixture_pr_auc: 0.5  # training on the small made-up fixture data
+
+monitor:  # replay the live period through the API and measure drift (phase 7)
+  api_url: http://127.0.0.1:8000
+  data: sample  # live rows of the sample payees: about 38k requests instead of 375k
+  live_start: 409  # first step after the test set
+  live_end: 720  # step 721 on (day 30) is 272 rows, all fraud: a simulator artefact
+  request_prefix: live-  # request id of each replayed row: live-<row number>
+  timeout_seconds: 30
+  bins: 10  # quantile bins of the training values
+  psi_floor: 0.0001  # smallest share a bin may have, so ln(0) never happens
+  psi_warn: 0.1  # 0.1 to 0.25: worth watching
+  psi_alert: 0.25  # 0.25 or more: a real shift, retraining recommended
+  report_dir: monitoring  # inside artifacts/<run_id>/
+  demo_file: monitoring.json  # copy in the app bundle
+
+retrain:  # train on newer data, compare with the current model, promote only if better
+  data: full
+  fit: [[1, 384], [409, 600]]  # step ranges; the test set (385-408) is never read
+  calibrate: [601, 624]
+  thresholds: [625, 648]
+  compare: [649, 720]  # same rows for both models, unseen by both
+  min_gain: 0.01  # PR-AUC the candidate must add; its cost must not be higher either
+  demo_file: retrain.json  # copy of the comparison in the bundle of the model judged

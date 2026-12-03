@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 import shutil
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -161,11 +162,28 @@ def compare(cfg: dict[str, Any]) -> pd.DataFrame:
     return evaluate.comparison_table(rows)
 
 
-def final(cfg: dict[str, Any]) -> str:
-    """Fit, calibrate, choose thresholds, save and set the current run. Test rows stay unused."""
-    train, val, _ = time_split(_load_once(data_path(cfg)), cfg)
+@dataclass
+class Fitted:
+    """A fitted model, the rows that picked its thresholds, and their scores."""
+
+    base: Any
+    model: Any
+    chosen: pd.DataFrame
+    raw: np.ndarray
+    scores: np.ndarray
+    thresholds: dict[str, float]
+    unlimited: dict[str, float]
+
+
+def fit_and_pick(
+    cfg: dict[str, Any], train: pd.DataFrame, val: pd.DataFrame, calibration_end: int
+) -> Fitted:
+    """Fit on train; calibrate on val up to calibration_end; pick thresholds on the rest of val.
+
+    val must be one continuous period straight after the data the payee history ends with.
+    """
     base = fit_model(cfg, train)
-    late = (val["step"] > cfg["calibration"]["end"]).to_numpy()
+    late = (val["step"] > calibration_end).to_numpy()
     model = base
     if cfg["calibration"]["method"] == "platt":
         model = PlattCalibrated(base).fit(val[~late], val.loc[~late, "isFraud"])
@@ -173,10 +191,32 @@ def final(cfg: dict[str, Any]) -> str:
     # Score the whole validation period, so payee history has no gap, then keep the late part.
     raw, scores = evaluate.fraud_scores(base, val)[late], evaluate.fraud_scores(model, val)[late]
     chosen = val[late]
-    y, amounts, types = chosen["isFraud"], chosen["amount"], chosen["type"]
-    thresholds = threshold.pick(y.to_numpy(), scores, amounts.to_numpy(), cfg["costs"])
+    y, amounts = chosen["isFraud"].to_numpy(), chosen["amount"].to_numpy()
     unlimited_costs = {**cfg["costs"], "max_block_share": 1.0, "max_review_share": 1.0}
-    unlimited = threshold.pick(y.to_numpy(), scores, amounts.to_numpy(), unlimited_costs)
+    return Fitted(
+        base=base,
+        model=model,
+        chosen=chosen,
+        raw=raw,
+        scores=scores,
+        thresholds=threshold.pick(y, scores, amounts, cfg["costs"]),
+        unlimited=threshold.pick(y, scores, amounts, unlimited_costs),
+    )
+
+
+def final(cfg: dict[str, Any]) -> str:
+    """Fit, calibrate, choose thresholds, save and set the current run. Test rows stay unused."""
+    train, val, _ = time_split(_load_once(data_path(cfg)), cfg)
+    fitted = fit_and_pick(cfg, train, val, cfg["calibration"]["end"])
+    base, model, chosen, raw, scores = (
+        fitted.base,
+        fitted.model,
+        fitted.chosen,
+        fitted.raw,
+        fitted.scores,
+    )
+    thresholds, unlimited = fitted.thresholds, fitted.unlimited
+    y, amounts, types = chosen["isFraud"], chosen["amount"], chosen["type"]
 
     def decisions(picked: dict[str, float], prefix: str) -> dict[str, float]:
         found = evaluate.decision_metrics(y, scores, amounts, types, picked, cfg["costs"])
@@ -236,6 +276,9 @@ def export_demo(cfg: dict[str, Any]) -> Path:
     if settings["history"] not in ("examples", "threshold_rows"):
         raise ValueError(f"Unknown demo history: {settings['history']}")
     run = registry.load(registry.current(artifacts), artifacts)
+    if run.cfg.get("windows"):
+        # A retrained run tuned on other steps; the split below would give it rows it learned from.
+        raise ValueError(f"Run {run.run_id} was retrained; the demo export supports final runs")
     train, val, _ = time_split(_load_once(data_path(run.cfg)), run.cfg)
     late = (val["step"] > run.cfg["calibration"]["end"]).to_numpy()
     scores, chosen = evaluate.fraud_scores(run.model, val)[late], val[late]

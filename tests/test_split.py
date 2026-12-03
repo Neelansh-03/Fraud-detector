@@ -2,7 +2,7 @@ import pandas as pd
 import pytest
 
 from src.load import read_config
-from src.split import time_split
+from src.split import in_ranges, time_split, touches_test
 
 
 @pytest.fixture
@@ -43,3 +43,22 @@ def test_bad_boundaries_raise(transactions: pd.DataFrame, ends: tuple) -> None:
 def test_project_config_keeps_eda_and_leakage_inside_training() -> None:
     cfg = read_config()
     assert cfg["leakage"]["fit_end"] < cfg["eda"]["max_step"] <= cfg["split"]["train_end"]
+
+
+def test_in_ranges_includes_both_ends() -> None:
+    step = pd.Series([1, 2, 3, 4, 5, 6])
+    assert in_ranges(step, [[1, 2], [5, 5]]).tolist() == [True, True, False, False, True, False]
+
+
+@pytest.mark.parametrize(
+    ("ranges", "touches"),
+    [
+        ([[1, 384], [409, 600]], False),
+        ([[1, 385]], True),
+        ([[408, 410]], True),
+        ([[390, 395]], True),
+    ],
+)
+def test_touches_test_finds_any_shared_step(ranges: list, touches: bool) -> None:
+    cfg = {"split": {"train_end": 336, "val_end": 384, "test_end": 408}}
+    assert touches_test(ranges, cfg) is touches
